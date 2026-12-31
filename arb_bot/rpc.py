@@ -200,7 +200,15 @@ class JsonRpcClient:
         except Exception as exc:  # network/HTTP failures surface as RpcError, never silent
             raise RpcError(f"transport failed for {method}: {exc}") from exc
         if "error" in response:
-            raise RpcError(f"RPC error for {method}: {response['error']}")
+            ctx = method
+            if method == "eth_call" and params and isinstance(params[0], dict):
+                # Target + 4-byte selector identify the reverting call without
+                # leaking anything sensitive (public chain data). Essential for
+                # diagnosing live verification failures from CI annotations.
+                ctx = (
+                    f"eth_call(to={params[0].get('to', '?')}, selector={str(params[0].get('data', ''))[:10]})"
+                )
+            raise RpcError(f"RPC error for {ctx}: {response['error']}")
         if "result" not in response:
             raise RpcError(f"RPC response missing result for {method}: {response!r}")
         return response["result"]
@@ -259,8 +267,17 @@ class LiveQuoteSource:
         return decode_address_first(self._client.eth_call(router_address, encode_factory()))
 
     def verify_sushi_router(self) -> bool:
-        """DECISIONS.md D2 gate: router.factory() must equal the expected Sushi factory."""
-        actual = self.router_factory(CONTRACTS["SUSHI_V2_ROUTER"].address).lower()
+        """DECISIONS.md D2 gate: router.factory() must equal the expected Sushi factory.
+
+        Fail-closed: a reverting factory() (wrong/EOA disputed router address)
+        returns False rather than raising — the collector then records a raw
+        observation with sushi_router_verified=false and refuses any derived
+        Sushi snapshot. Never treats an unverifiable router as verified.
+        """
+        try:
+            actual = self.router_factory(CONTRACTS["SUSHI_V2_ROUTER"].address).lower()
+        except RpcError:
+            return False
         expected = CONTRACTS["SUSHI_V2_FACTORY"].address.lower()
         return actual == expected
 

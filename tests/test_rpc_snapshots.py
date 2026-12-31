@@ -125,6 +125,37 @@ class TestClientWithFakeTransport(unittest.TestCase):
         self.assertEqual(captured["ua"], USER_AGENT)
         self.assertIn("application/json", captured["ct"] or "")
 
+    def test_eth_call_error_includes_target_and_selector(self):
+        from arb_bot.rpc import JsonRpcClient, RpcError
+
+        def err_transport(payload):
+            return {
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "error": {"code": 3, "message": "execution reverted"},
+            }
+
+        client = JsonRpcClient("https://example.invalid/rpc", transport=err_transport)
+        with self.assertRaises(RpcError) as cm:
+            client.eth_call("0x000000000000000000000000000000000000dEaD", bytes.fromhex("c45a0155"))
+        msg = str(cm.exception)
+        self.assertIn("0x000000000000000000000000000000000000dEaD", msg)
+        self.assertIn("0xc45a0155", msg)
+
+    def test_verify_sushi_router_revert_is_false_not_raise(self):
+        # Disputed-router gate fails closed: reverting factory() -> False.
+        from arb_bot.rpc import JsonRpcClient, LiveQuoteSource
+
+        def err_transport(payload):
+            return {
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "error": {"code": 3, "message": "execution reverted"},
+            }
+
+        client = JsonRpcClient("https://example.invalid/rpc", transport=err_transport)
+        self.assertFalse(LiveQuoteSource(client).verify_sushi_router())
+
     def test_empty_url_without_transport_rejected(self):
         with self.assertRaises(ValueError):
             JsonRpcClient("")
