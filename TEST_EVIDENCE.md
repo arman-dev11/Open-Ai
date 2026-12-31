@@ -55,9 +55,9 @@ ABI encodings byte-identical vs eth-abi for `getAmountsOut` and
 | `cd contracts && npm run lint:sol` (solhint 6.2.5) | **0 errors, 92 warnings** (NatSpec/gas-style; 1 error fixed by tightening pragma to ^0.8.26). No security-rule errors (no tx.origin, no suicide, no shadowing hits) |
 | `cd contracts && npm run test:evm` (ganache+ethers local EVM) | **11 passed, 0 failed**: profit success + pool repayment, unprofitable revert, $5M pre-existing-balance masking revert (+intact after), non-owner revert, deadline revert, malformed returndata revert, zero-output router revert, 5% premium revert. Paris-opcode compile (ganache rejects Cancun PUSH0) |
 | `forge test` (local) | **NOT RUN — Foundry binary unavailable in sandbox** (below) |
-| `forge test` (CI) | **PASS** — PR run 53051797189 `foundry` job (build + mock suite incl. fuzz; fork test early-returned without RPC secret = NOT RUN). Initial failures were test-design issues (router minOut masking the gate; fuzz below $1 gate), fixed + re-verified |
+| `forge test` (CI) | **PASS** — PR run 53052600078 `foundry` job (build + 18-scenario mock suite incl. fuzz and reentrant-router test; fork test early-returned without RPC secret = NOT RUN). Earlier failures were test-design issues (router minOut masking the gate; fuzz below $1 gate), fixed + re-verified |
 | `slither` (local) | **NOT RUN to completion locally** — needs forge (blocked) or native solc `--combined-json` (absent in solc-js; exact errors in the toolchain block above) |
-| `slither` (CI) | Job PASS (run 53051797189) with 5 findings: `unused-return` x2 (Medium/Medium) **FIXED** in-contract (verify router amounts; harness 11/11); `low-level-calls` (Informational) = intentional owner-only `rescueEther` under nonReentrant; `timestamp` (Low) = intentional deadline semantics; `reentrancy-events` (Low) = informational ordering, guard present. Documented, not silently suppressed |
+| `slither` (CI) | Job PASS (run 53052600078); final annotation set (locations via API): `low-level-calls` Informational @rescueEther (owner-only + nonReentrant — intentional); `timestamp` Low @executeOperation (deadline semantics — intentional); `reentrancy-events` Low (event ordering only, no state depends on it); `reentrancy-balance` High/Medium x2 @_executeSwaps — **triaged by design + test**: `_executeSwaps` is internal-only, reachable solely via the pool-authenticated callback (`msg.sender==pool`, `initiator==this`); routers are owner-allowlisted; `_locked` is held by `executeArbitrage` across `flashLoanSimple→callback` (hence the callback itself carries no `nonReentrant` — it would self-revert; rationale now in NatSpec); new `test_ReentrantRouterCannotSpoofOrNest` proves a hostile router's callback-spoof/nested-execute/nested-rescue attempts all fail mid-swap while the atomic profit gate still settles the honest path. Earlier `unused-return` x2 (Medium/Medium) were **FIXED** in-contract (verify router amounts ≥ mins; harness 11/11) and no longer appear. Residual: allowlisted-router trust (RISKS R4) + unaudited draft — findings documented, never silently suppressed |
 | Fork tests (`ForkArb.t.sol`) | **NOT RUN** — no reachable RPC (below). Prepared, compiles, gated |
 
 ### Exact toolchain blockage evidence (local)
@@ -101,6 +101,6 @@ secret. Local mock/ganache results above must not be reported as fork results.
 - Python profit model cannot overflow; EVM paths were exercised only via mocks.
 - Keccak differential coverage is strong but the pure-Python implementation remains
   a liability vs a maintained library (see RISKS R13).
-- Foundry/Slither outcomes above are from PR run 53051797189 (all 5 jobs pass).
+- Foundry/Slither outcomes above are from PR run 53052600078 (all 5 jobs pass on head `e82fe62`).
   Re-check annotations after contract changes: artifact/log downloads are
   egress-blocked from the authoring sandbox, annotations are the visible channel.

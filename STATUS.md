@@ -22,12 +22,12 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
   (incl. 135/136/137-byte padding edges). All match. Dev deps pinned in
   `requirements-dev.txt`; differential tests skip visibly without the extras.
 - **Contract (Phase 3):** `AtomicArbExecutor.sol` compiles (solc 0.8.26).
-  Foundry mock-based suite authored (17 scenarios incl. fuzz, unauthorized,
-  spoofed initiator, premium abuse, slippage/deadline, malformed returndata,
-  pre-existing-balance masking, zero-output router) — **CI PASS** (PR run 53051797189; Foundry
+  Foundry mock-based suite authored (18 scenarios incl. fuzz, unauthorized,
+  spoofed initiator, reentrant router, premium abuse, slippage/deadline,
+  malformed returndata, pre-existing-balance masking, zero-output router) — **CI PASS** (PR run 53052600078; Foundry
   binary download is blocked in this sandbox; exact error in TEST_EVIDENCE.md).
   Equivalent local-EVM harness (ganache/ethers/solc-js) executed here: **11/11 PASS**.
-  Solhint: 0 errors (92 style warnings, documented). Slither (CI): 5 findings — 2 Medium `unused-return` fixed in-contract; 3 Low/Informational intentional + documented (TEST_EVIDENCE.md).
+  Solhint: 0 errors (92 style warnings, documented). Slither (CI): final set = 1 Informational + 2 Low (intentional patterns) + 2 High/Medium `reentrancy-balance` triaged by design and covered by the reentrant-router Foundry test; earlier 2 Medium `unused-return` fixed in-contract (details in TEST_EVIDENCE.md).
 - **Collector (Task 4):** `scripts/collect_live.py` — one-command, resumable,
   append-only; verifies chain/code/decimals/factory/pair/premium/slot0/liquidity/
   quotes; raw observations separated from derived `live` snapshots; URLs redacted.

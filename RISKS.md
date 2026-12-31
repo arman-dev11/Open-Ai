@@ -18,7 +18,11 @@
   nothing about live pool behaviour, fee-on-transfer tokens, rebasing tokens, or
   Arbitrum precompile/gas quirks. Fork tests are prepared but NOT RUN.
 - **R6 Solhint style warnings (92)** are mostly NatSpec/gas-style; reviewed, no
-  security-rule errors. Slither CI results supersede this list when available.
+  security-rule errors. Slither (CI) final set: Low/Informational intentional
+  patterns + 2 High/Medium `reentrancy-balance` notes on `_executeSwaps`,
+  triaged as by-design (internal-only, pool-authenticated callback, lock held
+  across the flash-loan call) and covered by the reentrant-router mock test.
+  Triage is reasoning + mock evidence, not an audit — see TEST_EVIDENCE.md.
 
 ## Calculation / market risks
 
