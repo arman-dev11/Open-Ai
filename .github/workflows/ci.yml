@@ -197,6 +197,59 @@ jobs:
               print('::notice title=live-smoke-observation::' + json.dumps(sel).replace('%', '%25'))
           "
           exit $status
+      - name: QuoterV2 diagnostic probes (annotations only; runs even if collector failed)
+        if: always() && env.ARBITRUM_RPC_URL != ''
+        run: |
+          python3 - <<'PY'
+          import os
+
+          from arb_bot import rpc
+          from arb_bot.addresses import CONTRACTS, TOKENS
+          from arb_bot.keccak import function_selector
+          from arb_bot.rpc import JsonRpcClient, RpcError
+
+          def note(msg):
+              print("::notice title=quoter-diag::" + msg.replace("%", "%25")[:300])
+
+          client = JsonRpcClient(os.environ["ARBITRUM_RPC_URL"])
+          quoter = CONTRACTS["UNISWAP_V3_QUOTERV2"].address
+          weth = TOKENS["WETH"].address
+          pools = {}
+          for label, tok in [("nativeUSDC", TOKENS["USDC"].address), ("bridgedUSDCE", TOKENS["USDC.e"].address)]:
+              for fee in (500, 3000):
+                  data = function_selector("getPool(address,address,uint24)") + rpc._addr_word(weth) + rpc._addr_word(tok) + rpc._u256(fee)
+                  try:
+                      pool = rpc.decode_address_first(client.eth_call(CONTRACTS["UNISWAP_V3_FACTORY"].address, data))
+                      pools[(label, fee)] = pool
+                      liq = rpc.decode_uint256_first(client.eth_call(pool, rpc.encode_liquidity())) if pool != "0x" + "0" * 40 else None
+                      note(f"getPool {label} fee={fee} pool={pool} liquidity={liq}")
+                  except Exception as e:
+                      note(f"getPool {label} fee={fee} ERROR {type(e).__name__}: {e}")
+          probes = [
+              ("nativeUSDC", 500, TOKENS["USDC"].address, weth, [1_000, 1_000_000, 10_000_000_000]),
+              ("nativeUSDC", 500, weth, TOKENS["USDC"].address, [10**15, 10**18]),
+              ("bridgedUSDCE", 500, TOKENS["USDC.e"].address, weth, [1_000_000, 10_000_000_000]),
+              ("bridgedUSDCE", 500, weth, TOKENS["USDC.e"].address, [10**15, 10**18]),
+          ]
+          for label, fee, tin, tout, amounts in probes:
+              if pools.get((label, fee), "0x" + "0" * 40) == "0x" + "0" * 40:
+                  note(f"quote {label} fee={fee} SKIP zero pool")
+                  continue
+              for amt in amounts:
+                  data = rpc.encode_quote_exact_input_single(tin, tout, fee, amt)
+                  try:
+                      out = rpc.decode_uint256_first(client.eth_call(quoter, data))
+                      note(f"quote {label} fee={fee} in={amt} OK out={out}")
+                  except RpcError as e:
+                      note(f"quote {label} fee={fee} in={amt} REVERT {e}")
+          # Recipient variant: zero address instead of quoter.
+          data = rpc.encode_quote_exact_input_single(TOKENS["USDC"].address, weth, 500, 1_000_000, recipient="0x" + "0" * 40)
+          try:
+              out = rpc.decode_uint256_first(client.eth_call(quoter, data))
+              note(f"quote nativeUSDC fee=500 in=1000000 recipient=0x0 OK out={out}")
+          except RpcError as e:
+              note(f"quote nativeUSDC fee=500 in=1000000 recipient=0x0 REVERT {e}")
+          PY
       - name: Install Foundry
         if: env.ARBITRUM_RPC_URL != ''
         uses: foundry-rs/foundry-toolchain@v1
