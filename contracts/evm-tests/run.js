@@ -131,7 +131,7 @@ async function expectRevert(name, promise) {
   { // 7. Zero-output router (zero-liquidity analogue)
     const env = await deployAll(ep, owner, arts);
     await (await env.routerA.setRate(0n, 1n)).wait();
-    await expectRevert("zero-output router reverts", execute(env, owner, BORROW, { minA: 0n, minB: 0n }));
+    await expectRevert("zero-output router reverts", execute(env, owner, BORROW, { minA: 1n, minB: 1n }));
   }
   { // 8. Excessive premium kills the trade
     const env = await deployAll(ep, owner, arts);

@@ -42,7 +42,7 @@ interface IRouterV2 {
 ///      3. executeOperation only accepts calls from the Aave Pool it borrowed from,
 ///         with initiator == this contract.
 ///      4. Reentrancy lock + owner pause switch.
-///      5. Per-leg amountOutMin protects against quote drift between legs.
+///      5. Per-leg amountOutMin (> 0, enforced on-chain) vs quote drift.
 ///      INDEPENDENT AUDIT + fork tests are mandatory before any real deployment.
 contract AtomicArbExecutor {
     address public immutable pool;
@@ -115,8 +115,10 @@ contract AtomicArbExecutor {
     /// @param pathA Swap path for leg 1; pathA[0] must be `asset`.
     /// @param pathB Swap path for leg 2; pathB[0] must equal pathA's last token,
     ///        pathB's last token must be `asset`.
-    /// @param amountOutMinA Minimum mid-token output for leg 1.
-    /// @param amountOutMinB Minimum final output for leg 2 (before premium/profit checks).
+    /// @param amountOutMinA Minimum mid-token output for leg 1. Must be > 0:
+    ///        zero is rejected so slippage protection cannot be silently disabled.
+    /// @param amountOutMinB Minimum final output for leg 2 (before premium/profit
+    ///        checks). Must be > 0 for the same reason.
     /// @param minProfit Minimum net profit (in `asset` smallest units) required for
     ///        the transaction not to revert. Set from the off-chain profit engine.
     /// @param deadline Unix timestamp after which the swaps must not execute.
@@ -140,6 +142,7 @@ contract AtomicArbExecutor {
         require(pathB[pathB.length - 1] == asset, "pathB must end at asset");
         require(pathB[0] == pathA[pathA.length - 1], "legs do not connect");
         require(pathA[pathA.length - 1] != asset, "mid token must differ from asset");
+        require(amountOutMinA > 0 && amountOutMinB > 0, "zero amountOutMin");
 
         bytes memory params = abi.encode(SwapParams({
             routerA: routerA,

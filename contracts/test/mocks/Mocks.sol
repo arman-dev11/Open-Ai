@@ -91,7 +91,11 @@ contract MockPool {
 /// @notice Mock V2-style router. out = amountIn * rateNum / rateDen (floor).
 /// Modes: 0 ok, 1 always revert, 2 empty/malformed returndata,
 /// 3 reentrancy attempts (callback spoof, nested execute, nested rescue —
-/// each recorded in a public flag) followed by a normal swap.
+/// each recorded in a public flag) followed by a normal swap,
+/// 4 lying router: honest amounts array (ACTUAL out, may be < amountOutMin)
+///    with NO amountOutMin enforcement — executor leg checks must reject it,
+/// 5 lying router: amounts array CLAIMS the honest out but transfers 0 —
+///    executor mid-balance check must reject it.
 /// Enforces amountOutMin like a real router. Test pre-funds the router with
 /// the output token. Multi-hop paths settle only first/last legs (test paths
 /// are single-hop); the returned amounts array mirrors that simplification.
@@ -142,6 +146,19 @@ contract MockRouter {
             address[] memory pA = new address[](path.length);
             for (uint256 i = 0; i < path.length; i++) pA[i] = path[i];
             _attemptReentry(path[0], path[path.length - 1], amountIn, pA);
+        }
+        if (mode == 4 || mode == 5) {
+            MockERC20 lyingIn = MockERC20(path[0]);
+            MockERC20 lyingOut = MockERC20(path[path.length - 1]);
+            uint256 honestOut = (amountIn * rateNum) / rateDen;
+            require(lyingIn.transferFrom(msg.sender, address(this), amountIn), "MockRouter: pull failed");
+            if (mode == 4) {
+                require(lyingOut.transfer(to, honestOut), "MockRouter: payout failed");
+            } // mode 5: transfer nothing, but report honestOut below
+            amounts = new uint256[](path.length);
+            amounts[0] = amountIn;
+            amounts[path.length - 1] = honestOut;
+            return amounts;
         }
         MockERC20 tokenIn = MockERC20(path[0]);
         MockERC20 tokenOut = MockERC20(path[path.length - 1]);

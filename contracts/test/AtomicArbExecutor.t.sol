@@ -70,6 +70,14 @@ contract AtomicArbExecutorTest {
         return (_expectedMid(amount) * 3_060_000_000) / 1e18;
     }
 
+    /// @dev Net profit under the standard mock rates (3000 -> 3060, 5bps premium),
+    ///      mirroring MockRouter/MockPool integer floor math exactly. Used to pin
+    ///      the min-profit threshold and as the fuzz property precondition.
+    function _mockProfit(uint256 amount) internal pure returns (uint256) {
+        uint256 premium = (amount * 5) / 10_000;
+        return _expectedOut(amount) - amount - premium;
+    }
+
     function _execute(uint256 amount, uint256 minOutA, uint256 minOutB, uint256 deadline) internal {
         executor.executeArbitrage(
             address(usdc), amount, address(routerA), address(routerB),
@@ -107,9 +115,14 @@ contract AtomicArbExecutorTest {
     }
 
     function testFuzz_ProfitableAmounts(uint256 amount) public {
-        // Lower bound: at ~1.95% net margin the $1 min-profit gate needs >~$52;
-        // $100k keeps every fuzz case inside the profitable regime by construction.
-        vm.assume(amount >= 100_000 * 1e6 && amount <= 1_000_000 * 1e6);
+        // Property precondition: the loan must actually clear the $1 min-profit
+        // gate under mock math. Amounts are fuzzed from $1 up — the exact
+        // threshold (~$51.282051) and everything below it are pinned by the
+        // boundary/regression tests, NOT excluded here. Original CI failure:
+        // amounts near $1 (profit ~$0.02) can never clear a $1 gate, so the
+        // original range asserted success on inputs outside the property.
+        vm.assume(amount >= 1 * 1e6 && amount <= 1_000_000 * 1e6);
+        vm.assume(_mockProfit(amount) >= MIN_PROFIT);
         uint256 ownerBefore = usdc.balanceOf(address(executor.owner()));
         _executeDefault(amount);
         _assert(usdc.balanceOf(address(executor.owner())) >= ownerBefore + MIN_PROFIT,
@@ -138,17 +151,19 @@ contract AtomicArbExecutorTest {
     function test_UnprofitableExecutionReverts() public {
         routerB.setRate(2_900_000_000, 1e18); // adverse: sell @2900 < buy @3000
         vm.expectRevert(_err("unprofitable: reverting"));
-        // minOutB=0 so the ROUTER succeeds and the executor's own profit gate is
-        // the thing that reverts (with the default 99% minOut the router would
-        // revert first with "insufficient output amount" — also tested elsewhere).
-        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 0, block.timestamp + 600);
+        // minOutB=1 (minimal POSITIVE value; zero is rejected on-chain) so the
+        // ROUTER succeeds and the executor's own profit gate is the thing that
+        // reverts (with the default 99% minOut the router would revert first
+        // with "insufficient output amount" — also tested elsewhere). This is
+        // the ONLY purpose of the near-zero min: isolating the gate under test.
+        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 1, block.timestamp + 600);
     }
 
     function test_PreExistingBalanceCannotMaskLoss() public {
         usdc.mint(address(executor), 5_000_000 * 1e6); // $5M pre-existing
         routerB.setRate(2_900_000_000, 1e18); // losing trade
         vm.expectRevert(_err("unprofitable: reverting"));
-        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 0, block.timestamp + 600);
+        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 1, block.timestamp + 600);
         _assert(usdc.balanceOf(address(executor)) == 5_000_000 * 1e6,
             "revert must roll back the whole cycle, pre-existing balance intact");
     }
@@ -205,8 +220,87 @@ contract AtomicArbExecutorTest {
 
     function test_ZeroOutputRouterReverts() public {
         routerA.setRate(0, 1); // zero-liquidity venue analogue: no mid received
+        vm.expectRevert(_err("MockRouter: insufficient output amount"));
+        _execute(BORROW, 1, 1, block.timestamp + 600);
+    }
+
+    // --- min-profit gate boundary (exact, computed from mock floor math) -----
+    // Threshold: _mockProfit(51282050)=999999 < MIN_PROFIT;
+    //            _mockProfit(51282051)=1000000 == MIN_PROFIT;
+    //            _mockProfit(51282101)=1000001 == MIN_PROFIT + 1.
+    function test_BoundaryBelowMinProfitReverts() public {
+        uint256 amount = 51_282_050; // $51.282050 — one unit below threshold
+        _assert(_mockProfit(amount) == MIN_PROFIT - 1, "boundary premise: profit = MIN-1");
+        vm.expectRevert(_err("unprofitable: reverting"));
+        _executeDefault(amount);
+    }
+
+    function test_BoundaryAtMinProfitSucceeds() public {
+        uint256 amount = 51_282_051; // $51.282051 — exact threshold
+        _assert(_mockProfit(amount) == MIN_PROFIT, "boundary premise: profit = MIN");
+        uint256 ownerBefore = usdc.balanceOf(address(executor.owner()));
+        _executeDefault(amount);
+        _assert(usdc.balanceOf(address(executor.owner())) == ownerBefore + MIN_PROFIT,
+            "at-threshold profit must sweep exactly");
+        _assert(usdc.balanceOf(address(executor)) == 0, "at-threshold: executor residue");
+    }
+
+    function test_BoundaryAboveMinProfitSucceeds() public {
+        uint256 amount = 51_282_101; // first amount with profit = MIN + 1
+        _assert(_mockProfit(amount) == MIN_PROFIT + 1, "boundary premise: profit = MIN+1");
+        uint256 ownerBefore = usdc.balanceOf(address(executor.owner()));
+        _executeDefault(amount);
+        _assert(usdc.balanceOf(address(executor.owner())) == ownerBefore + MIN_PROFIT + 1,
+            "above-threshold profit must sweep exactly");
+    }
+
+    function test_OriginalFuzzCounterexampleReverts() public {
+        // Regression for the original CI failure: a $10 loan is a VALID input
+        // (routers execute honestly) whose ~$0.19 profit simply cannot clear
+        // the $1 gate. The executor behaved correctly; the fuzz property's
+        // precondition was wrong. Preserved here so the bound fix cannot hide it.
+        uint256 amount = 10 * 1e6;
+        _assert(_mockProfit(amount) == 194_999, "counterexample premise: profit $0.194999");
+        vm.expectRevert(_err("unprofitable: reverting"));
+        _executeDefault(amount);
+    }
+
+    function test_SmallLoanAboveGateSucceeds() public {
+        // Small realistic size, retained alongside the $10k default and $1M fuzz max.
+        _executeDefault(100 * 1e6); // $100 -> profit $1.949999 > $1 gate
+    }
+
+    function test_ZeroAmountOutMinRejected() public {
+        // Production cannot silently disable slippage protection: the owner
+        // is the only caller, and even the owner cannot pass a zero minimum.
+        vm.expectRevert(_err("zero amountOutMin"));
+        _execute(BORROW, 0, (_expectedOut(BORROW) * 99) / 100, block.timestamp + 600);
+        vm.expectRevert(_err("zero amountOutMin"));
+        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 0, block.timestamp + 600);
+    }
+
+    function test_LyingRouterBelowMinimumRejectedLeg1() public {
+        // Router returns SUCCESS with an honest amounts array below amountOutMin
+        // (no router-side enforcement): the executor's own leg check must reject.
+        routerA.setMode(4);
+        routerA.setRate(5e17, 3_000_000_000); // half the honest mid output
+        vm.expectRevert(_err("leg1 output below minimum"));
+        _executeDefault(BORROW);
+    }
+
+    function test_LyingRouterBelowMinimumRejectedLeg2() public {
+        routerB.setMode(4);
+        routerB.setRate(1_530_000_000, 1e18); // half the honest final output
+        vm.expectRevert(_err("leg2 output below minimum"));
+        _executeDefault(BORROW);
+    }
+
+    function test_LyingRouterFalseReportRejected() public {
+        // Router REPORTS the honest output but transfers 0: leg-1 amount check
+        // passes on the lie, so the mid-balance check must catch it.
+        routerA.setMode(5);
         vm.expectRevert(_err("no mid balance after leg 1"));
-        _execute(BORROW, 0, 0, block.timestamp + 600);
+        _executeDefault(BORROW);
     }
 
     function test_RouterNotAllowlistedReverts() public {
@@ -216,7 +310,7 @@ contract AtomicArbExecutorTest {
         vm.expectRevert(_err("routerA not allowed"));
         executor.executeArbitrage(
             address(usdc), BORROW, address(rogue), address(routerB),
-            pathA, pathB, 0, 0, MIN_PROFIT, block.timestamp + 600
+            pathA, pathB, 1, 1, MIN_PROFIT, block.timestamp + 600
         );
     }
 
