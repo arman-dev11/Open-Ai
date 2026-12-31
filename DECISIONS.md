@@ -1,0 +1,93 @@
+# DECISIONS.md — defaults and judgement calls
+
+Recorded autonomously per the full-autonomy brief. Each entry: context → decision → why → revisit trigger.
+
+## D1. Network & venues (Phase 0)
+- **Decision:** Arbitrum One (42161). Pair WETH/native-USDC. Venues: Uniswap V3 (QuoterV2 +
+  SwapRouter02) and SushiSwap V2 (Router + Factory).
+- **Why:** Brief default. Both are established, liquid Arbitrum DEXes.
+- **Revisit:** Add Balancer/Camelot only after v1 scanner proves value on live data.
+
+## D2. Address sourcing & the SushiSwap router conflict
+- **Decision:** Registry stores only addresses confirmed in official docs
+  (Uniswap deployments page, Arbitrum Bridge docs, Aave address book via Eco/DeFi-Kit),
+  each with source URL. SushiSwap V2 Router `0x1b02dA8C…9506` and Factory `0xc35D…b74C4`
+  (Eco docs) are flagged `verify_onchain_before_live` because a secondary source lists a
+  different router (`0xf2614A23…c55`). Before any live use, call `router.factory()` on-chain
+  and require it to equal the expected Sushi factory.
+- **Why:** A wrong router is a total-loss bug; conflicting listings must fail closed.
+- **Revisit:** Clear the flag only with an on-chain `factory()` read recorded in PROGRESS.md.
+
+## D3. Native USDC vs USDC.e
+- **Decision:** v1 cycles borrow and end in **native USDC** (`0xaf88d065…5831`, 6 dp).
+  USDC.e (`0xff970a61…bcc8`) is registered but never silently substituted.
+- **Why:** They are distinct tokens/markets; assuming 1:1 fungibility for size is unsafe.
+  Pre-live checklist must confirm the Sushi WETH pair's stable leg is native USDC
+  (`getPair` + token0/token1 read), else use a USDC.e-specific cycle design.
+- **Revisit:** After on-chain pair inspection.
+
+## D4. Language & dependencies
+- **Decision:** Python 3.11, **standard library only** at runtime (unittest, urllib, Decimal,
+  Fraction). Pure-Python Keccak-256 implemented in-repo and pinned by test vectors.
+- **Why:** Sandbox/offline reproducibility; zero supply-chain install risk for the core math.
+  The environment here can only reach allowlisted hosts, so live RPC is unavailable in-session.
+- **Revisit:** Optional `web3.py` adapter later; core math must not depend on it.
+
+## D5. Money math
+- **Decision:** Integer smallest units everywhere. Fees via ppm arithmetic with explicit
+  floor (quotes, matching EVM) vs ceil (costs we pay: flash premium, gas) rounding.
+  ETH→USDC gas conversion uses exact `Fraction(Decimal)` math, rounded up.
+- **Why:** Float error on money is how fake "profit" is born.
+- **Revisit:** Never. Floats only for display, outside the engine.
+
+## D6. Uniswap V3 modelling honesty
+- **Decision:** Offline fixtures use a `V3SpotApproxPool` (constant-product curve fitted at a
+  spot price/depth). It is **not** tick-exact V3 math and is labelled as such everywhere.
+  Any live sizing must use QuoterV2 `eth_call` (`arb_bot.rpc.LiveQuoteSource`).
+- **Why:** Presenting an approximation as an exact V3 quote would fabricate edge.
+- **Revisit:** Implement exact tick math only if live data shows the approximation misleads.
+
+## D7. Conservative default costs (explicit, overridable)
+- Aave flash-loan premium default **5 bps (500 ppm, 0.05%)** per Aave V3 docs; governance can
+  change it → live code must read `FLASHLOAN_PREMIUM_TOTAL()` from the Pool.
+- Gas: 350,000 units for a flash-loan + 2-swap cycle × **1.5× safety multiplier**, priced from
+  the snapshot's gas price (fixture default 0.1 gwei). Arbitrum gas is cheap; the multiplier
+  absorbs L1-fee variance. Still, fees (DEX + flash) dominate break-even (~0.4%+ round trip).
+- Slippage/staleness buffer default **10 bps** subtracted before profit is recognised;
+  minimum recognised profit default **$1.00** (1,000,000 USDC smallest units).
+- **Why:** Under-costing is the classic self-deception in arb research. Honest completion
+  (brief §7) requires a well-supported no-go over an inflated go.
+- **Revisit:** Calibrate gas units against a fork simulation (Phase 4 gate).
+
+## D8. Execution design (draft contract)
+- **Decision:** Owner-initiated Aave `flashLoanSimple`; callback executes only allowlisted
+  router targets with pre-encoded calldata; whole tx reverts unless final balance ≥
+  principal + premium + owner-set minimum profit.
+- **Why:** Atomicity is the safety property: worst case is gas spent, never principal lost
+  mid-cycle. Allowlist prevents arbitrary-call abuse of the executor.
+- **Revisit:** Independent audit + fork tests are mandatory before any deployment with funds.
+
+## D9. No credentials / no mainnet in this session
+- **Decision:** No private-key handling, no transaction sending, no deployment. Live read-only
+  quotes require the operator's own `ARBITRUM_RPC_URL` in `.env` (git-ignored).
+- **Why:** Approval gates (brief §6) + sandbox network policy.
+- **Revisit:** Only on explicit operator approval with funds at risk acknowledged.
+
+## D10. Executor profit gate uses balance-delta (adversarial-review fix)
+- **Context:** First draft required `final >= principal + premium + minProfit` using the
+  absolute final balance. If the executor ever held pre-existing `asset` balance, a losing
+  trade could still pass the gate (pre-existing funds masking the loss).
+- **Decision:** Measure from callback-entry balance (which includes the just-received
+  principal): require `final >= startBalance + premium + minProfit`; sweep only
+  `final - startBalance - premium`. Pre-existing funds stay put, recoverable via owner-only
+  `rescueToken`. Python mirror: `risk.required_final_balance(..., start_balance=...)`.
+- **Why:** The gate must measure trading P&L, not custody. Lesson generalised: state your
+  accounting identity, then attack it.
+- **Revisit:** Never relax; audit must re-verify.
+
+## D11. Fuzz/property testing via hypothesis (optional dev dep)
+- **Decision:** Property tests (CP bounds/k-invariant, profit identity) run under hypothesis
+  when installed, skip cleanly under stdlib-only. Seeded invariant loops cover the same
+  properties without the dependency.
+- **Why:** Brief requires fuzz/invariant gates; runtime must stay stdlib-only (D4).
+- **Revisit:** If hypothesis properties repeatedly find nothing, keep — cheap insurance.

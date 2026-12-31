@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+node_modules/
+.env
+data/
+contracts/node_modules/
+contracts/package.json
+contracts/package-lock.json
+.DS_Store
+.hypothesis/
+.mypy_cache/
