@@ -78,7 +78,7 @@ def fake_transport(payload: dict) -> dict:
             result = word(SQRT_P) + word((1 << 256) - 10) + word(1) + word(0) * 4
         elif selector == sel("liquidity()"):
             result = word(LIQUIDITY)
-        elif selector == sel("quoteExactInputSingle(address,address,uint24,uint256,uint160)"):
+        elif selector == sel("quoteExactInputSingle((address,address,uint24,address,uint256,uint160))"):
             token_in = "0x" + data[16:36].hex()
             if token_in == TOKENS["USDC"].address.lower():
                 result = word(3333 * 10**15) + word(0) * 3

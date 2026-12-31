@@ -51,18 +51,28 @@ def encode_quote_exact_input_single(
     token_out: str,
     fee_ppm: int,
     amount_in: int,
+    recipient: str | None = None,
     sqrt_price_limit_x96: int = 0,
 ) -> bytes:
-    """IQuoterV2.quoteExactInputSingle(address,address,uint24,uint256,uint160)"""
+    """IQuoterV2.quoteExactInputSingle((address,address,uint24,address,uint256,uint160)).
+
+    QuoterV2 implements the STRUCT-parameter form (selector 505980ab); the
+    V1 five-parameter selector (f7729d43) reverts on QuoterV2 — observed live
+    from CI (eth_call execution reverted, empty data). Recipient defaults to
+    the QuoterV2 contract itself (simulation only; nothing is transferred).
+    """
+    if recipient is None:
+        recipient = CONTRACTS["UNISWAP_V3_QUOTERV2"].address
     # V3 uint24 fee equals fee_ppm for standard tiers: 100 (0.01%), 500 (0.05%), 3000 (0.3%).
     fee = fee_ppm
     if not (0 < fee < 1_000_000):
         raise ValueError(f"V3 fee out of range: {fee}")
     return (
-        function_selector("quoteExactInputSingle(address,address,uint24,uint256,uint160)")
+        function_selector("quoteExactInputSingle((address,address,uint24,address,uint256,uint160))")
         + _addr_word(token_in)
         + _addr_word(token_out)
         + _u256(fee)
+        + _addr_word(recipient)
         + _u256(amount_in)
         + _u256(sqrt_price_limit_x96)
     )

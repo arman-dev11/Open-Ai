@@ -34,14 +34,20 @@ class TestEncoding(unittest.TestCase):
         self.assertEqual(len(data), 4 + 64 + 32 + 64)
 
     def test_quote_exact_input_single_layout(self):
-        data = encode_quote_exact_input_single(TOKENS["USDC"].address, TOKENS["WETH"].address, 500, 12345)
-        self.assertEqual(
-            data[:4], function_selector("quoteExactInputSingle(address,address,uint24,uint256,uint160)")
+        recip = "0x" + "0" * 37 + "aa1"
+        data = encode_quote_exact_input_single(
+            TOKENS["USDC"].address, TOKENS["WETH"].address, 500, 12345, recipient=recip
         )
-        words = [data[4 + i * 32 : 4 + (i + 1) * 32] for i in range(5)]
+        # Struct-form selector (QuoterV2); V1 five-param selector reverts live.
+        self.assertEqual(
+            data[:4],
+            function_selector("quoteExactInputSingle((address,address,uint24,address,uint256,uint160))"),
+        )
+        words = [data[4 + i * 32 : 4 + (i + 1) * 32] for i in range(6)]
         self.assertEqual(int.from_bytes(words[2], "big"), 500)  # fee tier uint24
-        self.assertEqual(int.from_bytes(words[3], "big"), 12345)  # amountIn
-        self.assertEqual(int.from_bytes(words[4], "big"), 0)  # sqrtPriceLimit
+        self.assertEqual(int.from_bytes(words[3], "big"), int(recip, 16))  # recipient
+        self.assertEqual(int.from_bytes(words[4], "big"), 12345)  # amountIn
+        self.assertEqual(int.from_bytes(words[5], "big"), 0)  # sqrtPriceLimit
 
     def test_decoders_on_synthetic_returns(self):
         self.assertEqual(decode_get_reserves(word(111) + word(222) + word(333)), (111, 222, 333))

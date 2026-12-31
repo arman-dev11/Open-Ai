@@ -70,10 +70,14 @@ class TestAbiDifferential(unittest.TestCase):
     def test_quote_exact_input_single_encoding(self):
         token_in = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
         token_out = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1"
-        ours = rpc.encode_quote_exact_input_single(token_in, token_out, 500, 10**9)
-        selector = ref_keccak256(b"quoteExactInputSingle(address,address,uint24,uint256,uint160)")[:4]
+        recip = "0x" + "0" * 37 + "aa1"
+        ours = rpc.encode_quote_exact_input_single(token_in, token_out, 500, 10**9, recipient=recip)
+        selector = ref_keccak256(b"quoteExactInputSingle((address,address,uint24,address,uint256,uint160))")[
+            :4
+        ]
         theirs = selector + eth_abi.encode(
-            ["address", "address", "uint24", "uint256", "uint160"], [token_in, token_out, 500, 10**9, 0]
+            ["address", "address", "uint24", "address", "uint256", "uint160"],
+            [token_in, token_out, 500, recip, 10**9, 0],
         )
         self.assertEqual(ours, theirs)
 
