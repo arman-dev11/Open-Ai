@@ -145,3 +145,51 @@ jobs:
       - uses: actions/checkout@v4
       - name: Scan tracked files for committed secrets
         run: python3 scripts/check_no_secrets.py
+
+  live-smoke:
+    # Separate, clearly-labelled job. The RPC secret value is mapped into the
+    # job environment only (never printed; the collector redacts credentials).
+    # Absent secret => gated steps are SKIPPED and a warning annotation marks
+    # live/fork as BLOCKED (not run, not passed). Present secret => the real
+    # read-only collector cycle and the read-only fork checks run here; any
+    # failure fails this job visibly. The manual live-checks.yml workflow
+    # remains the fail-visibly gate (dispatchable only from the default branch).
+    name: Live read-only smoke + fork checks (secret-gated; blocked != passed)
+    runs-on: ubuntu-latest
+    env:
+      ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: RPC secret presence oracle (value never printed)
+        run: |
+          if [ -n "$ARBITRUM_RPC_URL" ]; then
+            echo "::notice title=rpc-secret-present::ARBITRUM_RPC_URL secret is SET (value not printed); gated collector/fork steps below will run."
+          else
+            echo "::warning title=live-blocked-no-rpc-secret::ARBITRUM_RPC_URL secret is NOT set: live smoke and fork tests are BLOCKED (not run, not passed). Skipped steps in this job must not be read as a pass."
+          fi
+      - uses: actions/setup-python@v5
+        if: env.ARBITRUM_RPC_URL != ''
+        with:
+          python-version: "3.11"
+      - name: Read-only live smoke test (collector, one cycle; exits 2 if blocked)
+        if: env.ARBITRUM_RPC_URL != ''
+        run: python3 scripts/collect_live.py --once
+      - name: Install Foundry
+        if: env.ARBITRUM_RPC_URL != ''
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Fork read-only checks (no broadcast; FORK_EXECUTE unset = execution attempt NOT RUN)
+        if: env.ARBITRUM_RPC_URL != ''
+        run: |
+          set +e
+          forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-test.log | head -n 40
+            grep -E "\[FAIL" fork-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=fork-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 10
