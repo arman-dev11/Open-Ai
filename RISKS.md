@@ -55,6 +55,14 @@
   and the RC constants are now generated (a transcription typo previously shipped
   and was caught by vectors). Still: prefer the library in production contexts.
 - **R14 Toolchain egress gaps.** Foundry and native-solc/Slither binaries cannot
+  be downloaded in this sandbox (GitHub release-assets blocked); sandbox-direct
+  Arbitrum RPC is TLS-blocked. Live verification therefore runs in CI: the agent's
+  `gh secret set` was denied (403 public-key fetch — integration lacks secrets
+  write scope), the operator set `ARBITRUM_RPC_URL` (public endpoint), and the
+  `live-smoke` job now collects genuine observations + Anvil pinned-fork results
+  (see TEST_EVIDENCE). Residual: every push now spends public-endpoint RPC budget
+  (collector + 3 fork executions); rate-limiting by the public endpoint remains
+  possible and would surface as blocked observations, never silent passes.
   be downloaded in this sandbox (GitHub release-assets blocked). Mitigated by CI
   execution + solc-js/ganache harness; residual risk is CI/local divergence
   until the Foundry CI job result is inspected on the PR. **Live-data egress is

@@ -7,7 +7,7 @@ Supersedes the original Phase 0–6 sketch in spirit; `STATUS.md` holds live sta
 |---|---|---|---|
 | 0 | Foundations, verified registry | Checksummed registry from official sources; conflicts flagged fail-closed | ✅ Done |
 | 1 | Market-data layer (RPC/ABI/snapshots) | Offline-tested codecs; live path implemented, gated on operator RPC | ✅ Offline done; live reads pending B1 |
-| 2 | Profit engine + scanner + backtest | Known-answer + invariant + fuzz tests; conservative costs; edge suite | ✅ Done (84 tests) |
+| 2 | Profit engine + scanner + backtest | Known-answer + invariant + fuzz tests; conservative costs; edge suite | ✅ Done (87 tests) |
 | 3 | Executor contract | Compiles; adversarial review; mock EVM tests pass; Foundry suite (CI); audit pending | ✅ Draft verified offline; audit/fork pending |
 | 4 | Paper/fork execution | Collector runs live; ≥72h observations; fork cycle attempts | 🚧 Blocked on operator RPC (collector ready, exact error recorded) |
 | 5 | Risk/gas/adversarial hardening | Fail-closed gates; fuzz; static analysis (solhint local, slither CI) | ✅ Offline done |

@@ -123,3 +123,14 @@ Recorded autonomously per the full-autonomy brief. Each entry: context → decis
   of raising. Principle: untrusted-ish inputs (snapshots, config) fail closed at the
   boundary, scanners degrade to "no opportunity", never to exceptions-as-control-flow
   in the hot path (QuoteError still guards single quotes).
+
+## D16. Sushi router dispute resolved on-chain; QuoterV2 struct corrected from live evidence
+- **Decision:** On 2026-12-31 the collector verified on-chain (blocks 538,497,956 and
+  538,498,266) that SushiSwap V2 Router `0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506`.factory()
+  == `0xc35DADB65012eC5796536bD9864eD8773aBc74C4` (Eco listing correct; the conflicting
+  secondary listing rejected). Runtime verification stays fail-closed every cycle
+  regardless (D2). Same live campaign corrected the QuoterV2 encoding to the deployed
+  struct `(tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96)` (selector c6a5026a) in
+  both Python and ForkArb — prior V1/recipient-inserted forms reverted on every pool.
+- **Revisit:** If factory() ever mismatches, collector records raw-only and refuses
+  derived Sushi snapshots (existing designed path).

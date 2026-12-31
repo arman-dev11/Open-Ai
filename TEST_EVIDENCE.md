@@ -24,8 +24,8 @@ solc pinned exact 0.8.26); no Python lockfile (added `requirements-dev.txt`); no
 
 | Command | Outcome |
 |---|---|
-| `python3 -m unittest discover -s tests` | **84 ran, OK (skipped=7)** — skips = 2 hypothesis + 5 differential (extras absent in stdlib env; visible, justified). See Part A.4 matrix |
-| `pytest tests -q` (venv) | **84 passed, 4 subtests passed** (incl. hypothesis fuzz + pycryptodome/eth-abi differential + scanner planted-secret subTests) |
+| `python3 -m unittest discover -s tests` | **87 ran, OK (skipped=7)** — skips = 2 hypothesis + 5 differential (extras absent in stdlib env; visible, justified). See Part A.4 matrix |
+| `pytest tests -q` (venv) | **87 passed, 4 subtests passed** (incl. hypothesis fuzz + pycryptodome/eth-abi differential + scanner planted-secret subTests) |
 | `ruff check arb_bot tests scripts` | All checks passed (after fixing C408 literal; BLE001 in collector carries an explanatory noqa: any failure must be recorded, not swallowed) |
 | `ruff format arb_bot tests scripts` | Applied; tests re-verified after formatting |
 | `mypy arb_bot --ignore-missing-imports` | Success, 12 files |
@@ -55,9 +55,9 @@ ABI encodings byte-identical vs eth-abi for `getAmountsOut` and
 | `cd contracts && npm run lint:sol` (solhint 6.2.5) | **0 errors, 92 warnings** (NatSpec/gas-style; 1 error fixed by tightening pragma to ^0.8.26). No security-rule errors (no tx.origin, no suicide, no shadowing hits) |
 | `cd contracts && npm run test:evm` (ganache+ethers local EVM) | **11 passed, 0 failed**: profit success + pool repayment, unprofitable revert, $5M pre-existing-balance masking revert (+intact after), non-owner revert, deadline revert, malformed returndata revert, zero-output router revert, 5% premium revert. Paris-opcode compile (ganache rejects Cancun PUSH0) |
 | `forge test` (local) | **NOT RUN — Foundry binary unavailable in sandbox** (below) |
-| `forge test` (CI) | **PASS** — PR run 53053907129 `foundry` job (build + 27-scenario mock suite incl. fuzz, exact profit-boundary trio, lying-router modes, reentrant-router test; fork test early-returned without RPC secret = NOT RUN). Earlier failures were test-design issues, fixed + re-verified (Part A below) |
+| `forge test` (CI) | **PASS** — PR run 53057738867 `foundry` job (build + 27-scenario mock suite incl. fuzz, exact profit-boundary trio, lying-router modes, reentrant-router test; fork test early-returned without RPC secret = NOT RUN). Earlier failures were test-design issues, fixed + re-verified (Part A below) |
 | `slither` (local) | **NOT RUN to completion locally** — needs forge (blocked) or native solc `--combined-json` (absent in solc-js; exact errors in the toolchain block above) |
-| `slither` (CI) | Job PASS (run 53053907129); final annotation set (locations via API, re-fetched): `low-level-calls` Informational @rescueEther (owner-only + nonReentrant — intentional); `timestamp` Low @executeOperation (deadline semantics — intentional); `reentrancy-events` Low (event ordering only, no state depends on it); `reentrancy-balance` High/Medium x2 @_executeSwaps — **triaged by design + test**: `_executeSwaps` is internal-only, reachable solely via the pool-authenticated callback (`msg.sender==pool`, `initiator==this`); routers are owner-allowlisted; `_locked` is held by `executeArbitrage` across `flashLoanSimple→callback` (hence the callback itself carries no `nonReentrant` — it would self-revert; rationale now in NatSpec); new `test_ReentrantRouterCannotSpoofOrNest` proves a hostile router's callback-spoof/nested-execute/nested-rescue attempts all fail mid-swap while the atomic profit gate still settles the honest path. Earlier `unused-return` x2 (Medium/Medium) were **FIXED** in-contract (verify router amounts ≥ mins; harness 11/11) and no longer appear. Residual: allowlisted-router trust (RISKS R4) + unaudited draft — findings documented, never silently suppressed |
+| `slither` (CI) | Job PASS (run 53057738867); final annotation set (locations via API, re-fetched): `low-level-calls` Informational @rescueEther (owner-only + nonReentrant — intentional); `timestamp` Low @executeOperation (deadline semantics — intentional); `reentrancy-events` Low (event ordering only, no state depends on it); `reentrancy-balance` High/Medium x2 @_executeSwaps — **triaged by design + test**: `_executeSwaps` is internal-only, reachable solely via the pool-authenticated callback (`msg.sender==pool`, `initiator==this`); routers are owner-allowlisted; `_locked` is held by `executeArbitrage` across `flashLoanSimple→callback` (hence the callback itself carries no `nonReentrant` — it would self-revert; rationale now in NatSpec); new `test_ReentrantRouterCannotSpoofOrNest` proves a hostile router's callback-spoof/nested-execute/nested-rescue attempts all fail mid-swap while the atomic profit gate still settles the honest path. Earlier `unused-return` x2 (Medium/Medium) were **FIXED** in-contract (verify router amounts ≥ mins; harness 11/11) and no longer appear. Residual: allowlisted-router trust (RISKS R4) + unaudited draft — findings documented, never silently suppressed |
 | Fork tests (`ForkArb.t.sol`) | **NOT RUN** — no reachable RPC (below). Prepared, compiles, gated |
 
 ### Exact toolchain blockage evidence (local)
@@ -152,48 +152,85 @@ file itself passes the CI scan (verified clean on tracked files).
 
 | Environment | Command | Ran | Skipped (visible) | Passed |
 |---|---|---|---|---|
-| stdlib (system python3, no extras) | `python3 -m unittest discover -s tests` | 84 | 7 = 2 hypothesis (`test_fuzz_invariants`) + 5 differential (`test_differential_keccak_abi`: pycryptodome/eth-abi absent) | 77 run OK |
-| venv / CI python job (extras installed) | `pytest tests -q` | 84 (+4 subtests) | 0 | 84 passed |
+| stdlib (system python3, no extras) | `python3 -m unittest discover -s tests` | 87 | 7 = 2 hypothesis (`test_fuzz_invariants`) + 5 differential (`test_differential_keccak_abi`: pycryptodome/eth-abi absent) | 80 run OK |
+| venv / CI python job (extras installed) | `pytest tests -q` | 87 (+4 subtests) | 0 | 87 passed |
 
 Per-file pytest counts: collector 4, differential 5, edge_cases 18, fuzz 2,
-keccak_addresses 12, profit_scanner 17, rpc_snapshots 10, secret_scan 5, units_amm 11.
+keccak_addresses 12, profit_scanner 17, rpc_snapshots 13, secret_scan 5, units_amm 11.
 The CI python job installs `requirements-dev.txt` **before** both its unittest and
 pytest steps, so the prestigious-environment skips do not occur in primary CI
 (run 53053907129 python job PASS). Full offline suite re-run locally for Part A:
-unittest 84 OK (skipped=7), pytest 84 passed, ruff/mypy clean, ganache harness 11/11,
+unittest 87 OK (skipped=7), pytest 87 passed, ruff/mypy clean, ganache harness 11/11,
 solc-js multi-file compile 0 errors.
 
-## Live RPC smoke test (Part B) — BLOCKED, exact evidence
+## Live verification campaign (Part B/C/D, 2026-12-31) — genuine, via CI + public endpoint
 
-No read-only endpoint was reachable by any route; **zero genuine observations** exist
-(chainId/block/code/decimals/factory/Aave premium all UNVERIFIED live):
+Chronology (all exact errors preserved; sandbox direct RPC remains TLS-blocked, so the
+GitHub runner performed the live calls against the user-authorized public endpoint):
 
-| Route | Exact outcome |
-|---|---|
-| Sandbox env | `ARBITRUM_RPC_URL` absent (presence boolean checked; value never accessed) |
-| Local collector vs default public endpoint | `python3 scripts/collect_live.py --once` → exit 2, `RpcError: transport failed for eth_chainId: <urlopen error TLS/SSL connection has been closed (EOF) (_ssl.c:992)>`; raw blocked observation appended to git-ignored `data/raw_observations.jsonl` |
-| GitHub secret enumeration | `gh secret list` → HTTP 403 "Resource not accessible by integration" (presence unknowable this way; values never exposed) |
-| Manual workflow dispatch | `gh workflow run live-checks.yml --ref arena/94c23df3-open-ai` → HTTP 404 (workflow_dispatch requires the workflow on the default branch; unreachable pre-merge) |
-| CI presence oracle (new `live-smoke` job) | PR run 53053907129 annotation `live-blocked-no-rpc-secret`: "ARBITRUM_RPC_URL secret is NOT set"; collector/fork steps **skipped** (job conclusion is a probe result, NOT a live pass) |
+1. **Secret creation by agent FAILED** (403): `gh secret set ARBITRUM_RPC_URL` →
+   `failed to fetch public key: HTTP 403: Resource not accessible by integration
+   (.../actions/secrets/public-key)`, exit 1. No bypass attempted. The secret is
+   nonetheless **SET** now (CI presence oracle flipped to `rpc-secret-present`) —
+   i.e. it was set outside the agent's attempted path, presumably by the operator.
+   Value never printed/read back anywhere; workflows were inspected first (env-only
+   mapping, presence checks, collector URL redaction — no logging of the value).
+2. **First genuine collector run reached the endpoint but HTTP 403** on `eth_chainId`
+   (urllib default User-Agent rejected). Fixed: explicit honest UA + Accept header
+   in `arb_bot/rpc.py` (and pin probe), regression-tested.
+3. **Next revert pinpointed by enriched errors** (`eth_call(to, selector)` context):
+   first the disputed-router path (now fail-closed `verify=false` on revert), then
+   QuoterV2. Two wrong encodings were eliminated live: V1 selector `f7729d43`, then a
+   recipient-inserted 6-word struct `505980ab`. Correct deployed struct verified from
+   Uniswap `IQuoterV2` source: `(tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96)`,
+   selector `c6a5026a`. Diagnostic probes confirmed pools/liquidity beforehand
+   (native500 pool `0xc6962004…`, liquidity 918,121,530,386,764,061; bridged pools also
+   exist with liquidity; QuoterV2 code 8,273 bytes at the docs-confirmed address).
+   One diagnostic anomaly remains unexplained and unused: `quoteExactInput(bytes)`
+   returned `invalid opcode: INVALID` — the struct path (used everywhere) works.
 
-## Fork tests (Part C) — NOT RUN
+### Genuine observations (2 collector cycles; annotations are the visible record,
+full raw+snapshot uploaded as CI artifact `live-evidence-<run_id>` per run)
 
-No endpoint (above), no local `forge`/`anvil` binaries in the sandbox (`which` empty;
-Foundry download blocked, see toolchain block), and the CI fork steps skipped for lack
-of the secret. `ForkArb.t.sol` compiles and remains gated. Honest limitation for when
-the secret exists: the CI job uses Forge's internal fork at the latest block — Part C's
-"Anvil + pinned block" requirement is **not yet met** by that path and must be addressed
-(pinned `FORK_BLOCK`, recorded traces) before fork results are claimed here. No mock
-result is relabelled as a fork result.
+| Run | Block | ts | gas_price_wei | chain | Sushi verified | Aave premium | Decimals |
+|---|---|---|---|---|---|---|---|
+| 53057558936 | 538,497,956 | 1798760831 | 20,000,000 | 42161 ✓ | **true** | 500 ppm | WETH 18, USDC 6, USDC.e 6 |
+| 53057738867 | 538,498,266 | 1798760930 | 20,040,000 | 42161 ✓ | **true** | 500 ppm | same |
 
-## Live collection (Part D) — NOT STARTED
+Sushi pair (both runs, unchanged reserves — illiquid pair, no trades in window):
+`0x57b85fef094e10b5eecdf350af688299e9553378`, token0=WETH, token1=**native USDC**,
+reserves 3,020,377,398,148,929,060 wei WETH / 4,830,216,974 USDC units.
+UniV3 native-USDC 0.05% pool `0xc6962004f452be9203591991d15f6b388e09e8d0`:
+liquidity 918,121,530,386,764,061; quote 10,000 USDC → 6.262659580169424220 WETH;
+quote 1 WETH → 1,594,665,149 USDC units (spot ≈ $1,595/WETH). Derived `live`
+snapshot appended in-runner on verified cycles (artifact `data/live_snapshots.jsonl`);
+fixture data untouched and separate. **These are quote samples, not realized profit.**
 
-Prerequisite validation (Part B) failed, so the collector was not started and the
-72-hour clock has **not** started; no coverage/gap claims are made. The resumable
-append-only collector is ready. A single blocking 72h CI job remains rejected; the
-honest future shape is post-merge scheduled one-cycle runs persisting `data/` as
-artifacts with gaps/errors recorded — infrastructure that does not exist yet and must
-not be implied to have run.
+### Fork tests genuinely run (Part C)
+
+- Forge internal latest-block fork (`ForkArbTest`, read-only): **PASS** (gas 418,896).
+- **Anvil pinned-block** 538,498,290 (latest 538,498,300 − 10), read-only checks:
+  **PASS** (gas 418,896) — chainId, code presence, decimals (18/6), Sushi `factory()`
+  equality, Aave premium 5 bps, UniV3 quotes + roundtrip 10,000 → 9,984.56 USDC
+  (fees/impact loss, as expected), all observed via `ForkObserved` annotations.
+- **Anvil pinned-block EXECUTION attempt** (`FORK_EXECUTE=1`, local fork only, nothing
+  broadcast): cycle **reverted atomically** — `ForkExecuteOutcome(succeeded: false,
+  "expected when no edge")`, executor residue checks passed (gas 2,754,465). The
+  UniV2→Sushi roundtrip losing to fees is the expected no-edge outcome; atomicity and
+  balance-delta accounting held against real chain state.
+- Anomaly noted honestly: in-EVM `block.number` emitted 26,753,642 while the pin log
+  and timestamp (1798760934) corroborate the pinned era — Anvil/upstream numbering
+  discrepancy left unresolved; pin + timestamp annotations are the provenance.
+- Rate limits/archive: none encountered (all steps passed; pin is latest−10 on the
+  public endpoint, no archive needed). Public endpoint remains unsuitable as
+  production infrastructure (user-noted; CI-only here).
+
+### Collection (Part D) — still NOT a 72-hour collection
+
+Two one-cycle smoke observations exist. **No continuous collection has started** and
+no coverage is claimed beyond those cycles + per-push CI reruns. The collector remains
+resumable append-only (now artifact-persisted per CI run); a scheduled post-merge
+collector with honest gap tracking is still future work.
 
 ## Limitations of this evidence
 
@@ -202,6 +239,6 @@ not be implied to have run.
 - Python profit model cannot overflow; EVM paths were exercised only via mocks.
 - Keccak differential coverage is strong but the pure-Python implementation remains
   a liability vs a maintained library (see RISKS R13).
-- Foundry/Slither outcomes above are from PR run 53053907129 (all code jobs pass on head `e65d04b`; the secret-gated live-smoke job probes BLOCKED, see Part B).
+- Foundry/Slither outcomes above are from PR run 53057738867 (all jobs pass on head `68eb800`, incl. secret-gated live-smoke with genuine observations, see Part B).
   Re-check annotations after contract changes: artifact/log downloads are
   egress-blocked from the authoring sandbox, annotations are the visible channel.
