@@ -1,0 +1,23 @@
+{
+  "name": "contracts",
+  "version": "1.0.0",
+  "description": "",
+  "main": "compile.js",
+  "scripts": {
+    "test": "node compile.js && node evm-tests/run.js",
+    "test:evm": "node evm-tests/run.js",
+    "compile": "node compile.js",
+    "lint:sol": "solhint AtomicArbExecutor.sol"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "solc": "0.8.26"
+  },
+  "devDependencies": {
+    "ethers": "6.13.4",
+    "ganache": "7.9.2",
+    "solhint": "6.2.5"
+  }
+}
