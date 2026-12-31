@@ -138,14 +138,17 @@ contract AtomicArbExecutorTest {
     function test_UnprofitableExecutionReverts() public {
         routerB.setRate(2_900_000_000, 1e18); // adverse: sell @2900 < buy @3000
         vm.expectRevert(_err("unprofitable: reverting"));
-        _executeDefault(BORROW);
+        // minOutB=0 so the ROUTER succeeds and the executor's own profit gate is
+        // the thing that reverts (with the default 99% minOut the router would
+        // revert first with "insufficient output amount" — also tested elsewhere).
+        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 0, block.timestamp + 600);
     }
 
     function test_PreExistingBalanceCannotMaskLoss() public {
         usdc.mint(address(executor), 5_000_000 * 1e6); // $5M pre-existing
         routerB.setRate(2_900_000_000, 1e18); // losing trade
         vm.expectRevert(_err("unprofitable: reverting"));
-        _executeDefault(BORROW);
+        _execute(BORROW, (_expectedMid(BORROW) * 99) / 100, 0, block.timestamp + 600);
         _assert(usdc.balanceOf(address(executor)) == 5_000_000 * 1e6,
             "revert must roll back the whole cycle, pre-existing balance intact");
     }
