@@ -13,7 +13,7 @@ below from a clean checkout should reproduce these results (allow for timing).
 | `pytest tests -q` | 52 passed |
 | `ruff check arb_bot tests scripts` | All checks passed |
 | `mypy arb_bot --ignore-missing-imports` | Success, 12 files |
-| `cd contracts && node compile.js` | solc 0.8.26, 7,629 bytes, 0 errors |
+| `cd contracts && node compile.js` | solc 0.8.26, 7,884 bytes after Slither fix (7,629 before), 0 errors |
 | `python3 -m arb_bot backtest --fixtures fixtures/snapshots.jsonl` | 1/3 profitable (synthetic fixture, by design) |
 
 Gaps found vs prior docs and fixed this session: missing STATUS/RISKS/PROJECT_PLAN/
@@ -51,12 +51,13 @@ ABI encodings byte-identical vs eth-abi for `getAmountsOut` and
 | Command | Outcome |
 |---|---|
 | `node` solc-js standard-JSON compile of executor+mocks+tests (multi-file) | 0 errors (after fixing: HEVM address length, ATTACKER checksum, UniV2 router EIP-55 checksum — confirmed against our checker + solc) |
-| `cd contracts && npm ci && npm run compile` | solc 0.8.26, 7,629 bytes |
+| `cd contracts && npm ci && npm run compile` | solc 0.8.26, 7,884 bytes after Slither fix |
 | `cd contracts && npm run lint:sol` (solhint 6.2.5) | **0 errors, 92 warnings** (NatSpec/gas-style; 1 error fixed by tightening pragma to ^0.8.26). No security-rule errors (no tx.origin, no suicide, no shadowing hits) |
 | `cd contracts && npm run test:evm` (ganache+ethers local EVM) | **11 passed, 0 failed**: profit success + pool repayment, unprofitable revert, $5M pre-existing-balance masking revert (+intact after), non-owner revert, deadline revert, malformed returndata revert, zero-output router revert, 5% premium revert. Paris-opcode compile (ganache rejects Cancun PUSH0) |
 | `forge test` (local) | **NOT RUN — Foundry binary unavailable in sandbox** (below) |
-| `forge test` (CI) | See PR checks (`foundry` job). Mock suite only; fork test early-returns without RPC secret and must be read as NOT RUN |
-| `slither` (local) | **NOT RUN to completion** — needs forge (blocked) or native solc `--combined-json` (absent in solc-js; exact errors below). CI `slither` job is the execution path |
+| `forge test` (CI) | **PASS** — PR run 53051797189 `foundry` job (build + mock suite incl. fuzz; fork test early-returned without RPC secret = NOT RUN). Initial failures were test-design issues (router minOut masking the gate; fuzz below $1 gate), fixed + re-verified |
+| `slither` (local) | **NOT RUN to completion locally** — needs forge (blocked) or native solc `--combined-json` (absent in solc-js; exact errors in the toolchain block above) |
+| `slither` (CI) | Job PASS (run 53051797189) with 5 findings: `unused-return` x2 (Medium/Medium) **FIXED** in-contract (verify router amounts; harness 11/11); `low-level-calls` (Informational) = intentional owner-only `rescueEther` under nonReentrant; `timestamp` (Low) = intentional deadline semantics; `reentrancy-events` (Low) = informational ordering, guard present. Documented, not silently suppressed |
 | Fork tests (`ForkArb.t.sol`) | **NOT RUN** — no reachable RPC (below). Prepared, compiles, gated |
 
 ### Exact toolchain blockage evidence (local)
@@ -100,5 +101,6 @@ secret. Local mock/ganache results above must not be reported as fork results.
 - Python profit model cannot overflow; EVM paths were exercised only via mocks.
 - Keccak differential coverage is strong but the pure-Python implementation remains
   a liability vs a maintained library (see RISKS R13).
-- Slither/Foundry verdicts depend on CI runs on the PR; update this file with their
-  actual job outcomes before merging conclusions.
+- Foundry/Slither outcomes above are from PR run 53051797189 (all 5 jobs pass).
+  Re-check annotations after contract changes: artifact/log downloads are
+  egress-blocked from the authoring sandbox, annotations are the visible channel.
