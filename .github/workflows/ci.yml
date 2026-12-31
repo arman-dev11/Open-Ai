@@ -225,30 +225,33 @@ jobs:
                       note(f"getPool {label} fee={fee} pool={pool} liquidity={liq}")
                   except Exception as e:
                       note(f"getPool {label} fee={fee} ERROR {type(e).__name__}: {e}")
-          probes = [
-              ("nativeUSDC", 500, TOKENS["USDC"].address, weth, [1_000, 1_000_000, 10_000_000_000]),
-              ("nativeUSDC", 500, weth, TOKENS["USDC"].address, [10**15, 10**18]),
-              ("bridgedUSDCE", 500, TOKENS["USDC.e"].address, weth, [1_000_000, 10_000_000_000]),
-              ("bridgedUSDCE", 500, weth, TOKENS["USDC.e"].address, [10**15, 10**18]),
-          ]
-          for label, fee, tin, tout, amounts in probes:
-              if pools.get((label, fee), "0x" + "0" * 40) == "0x" + "0" * 40:
-                  note(f"quote {label} fee={fee} SKIP zero pool")
-                  continue
-              for amt in amounts:
-                  data = rpc.encode_quote_exact_input_single(tin, tout, fee, amt)
-                  try:
-                      out = rpc.decode_uint256_first(client.eth_call(quoter, data))
-                      note(f"quote {label} fee={fee} in={amt} OK out={out}")
-                  except RpcError as e:
-                      note(f"quote {label} fee={fee} in={amt} REVERT {e}")
-          # Recipient variant: zero address instead of quoter.
-          data = rpc.encode_quote_exact_input_single(TOKENS["USDC"].address, weth, 500, 1_000_000, recipient="0x" + "0" * 40)
-          try:
-              out = rpc.decode_uint256_first(client.eth_call(quoter, data))
-              note(f"quote nativeUSDC fee=500 in=1000000 recipient=0x0 OK out={out}")
-          except RpcError as e:
-              note(f"quote nativeUSDC fee=500 in=1000000 recipient=0x0 REVERT {e}")
+          def try_quote(label, to, data, gas=None):
+              try:
+                  if gas is None:
+                      out = rpc.decode_uint256_first(client.eth_call(to, data))
+                  else:
+                      res = client.call("eth_call", [{"to": to, "data": "0x" + data.hex(), "gas": hex(gas)}, "latest"])
+                      out = rpc.decode_uint256_first(bytes.fromhex(res[2:]))
+                  note(f"{label} OK out={out}")
+              except Exception as e:
+                  note(f"{label} REVERT {type(e).__name__}: {e}")
+
+          for nm, addr in [("QuoterV2", quoter), ("QuoterV1", "0xb27308f9F90D607463bb33eA1BeBb41C27CE5AB6")]:
+              try:
+                  code = client.call("eth_getCode", [addr, "latest"])
+                  note(f"getCode {nm} {addr} bytes={(len(code) - 2) // 2}")
+              except Exception as e:
+                  note(f"getCode {nm} ERROR {type(e).__name__}: {e}")
+          data = rpc.encode_quote_exact_input_single(TOKENS["USDC"].address, weth, 500, 1_000_000)
+          try_quote("V2 struct gas=default in=1000000", quoter, data)
+          try_quote("V2 struct gas=10M in=1000000", quoter, data, gas=10_000_000)
+          try_quote("V2 struct gas=50M in=1000000", quoter, data, gas=50_000_000)
+          path = bytes.fromhex(TOKENS["USDC"].address[2:]) + (500).to_bytes(3, "big") + bytes.fromhex(weth[2:])
+          enc = function_selector("quoteExactInput(bytes,uint256)") + rpc._u256(64) + rpc._u256(len(path)) + path.ljust(64, b"\x00") + rpc._u256(1_000_000)
+          try_quote("V2 quoteExactInput(bytes) in=1000000", quoter, enc)
+          try_quote("V2 quoteExactInput(bytes) gas=10M in=1000000", quoter, enc, gas=10_000_000)
+          v1_data = function_selector("quoteExactInputSingle(address,address,uint24,uint256,uint160)") + rpc._addr_word(TOKENS["USDC"].address) + rpc._addr_word(weth) + rpc._u256(500) + rpc._u256(1_000_000) + rpc._u256(0)
+          try_quote("V1 quoter 5-param in=1000000", "0xb27308f9F90D607463bb33eA1BeBb41C27CE5AB6", v1_data)
           PY
       - name: Install Foundry
         if: env.ARBITRUM_RPC_URL != ''
