@@ -173,18 +173,45 @@ jobs:
           python-version: "3.11"
       - name: Read-only live smoke test (collector, one cycle; exits 2 if blocked)
         if: env.ARBITRUM_RPC_URL != ''
-        run: python3 scripts/collect_live.py --once
+        run: |
+          set +e
+          python3 scripts/collect_live.py --once 2>&1 | tee collector.log
+          status=${PIPESTATUS[0]}
+          # Evidence channel readable via the annotations API: whitelist of
+          # public chain-data fields only — never the endpoint or credentials.
+          python3 -c "
+          import json
+          try:
+              d = json.loads(open('data/raw_observations.jsonl').readlines()[-1])
+          except Exception as e:
+              print('::error title=live-smoke-unparsed::no raw observation recorded (' + type(e).__name__ + ')')
+              raise SystemExit(0)
+          if d.get('status') == 'blocked':
+              msg = str(d.get('error', 'blocked'))[:300]
+              print('::error title=live-smoke-blocked::' + msg.replace('%', '%25'))
+          else:
+              keys = ['block_number', 'timestamp', 'chain_id', 'gas_price_wei', 'sushi_router_verified', 'aave_flashloan_premium_ppm', 'decimals']
+              sel = {k: d.get(k) for k in keys if k in d}
+              pair = d.get('sushi_pair', {})
+              sel['sushi_pair'] = {k: pair.get(k) for k in ('address', 'symbol0', 'symbol1', 'reserve0', 'reserve1') if k in pair}
+              print('::notice title=live-smoke-observation::' + json.dumps(sel).replace('%', '%25'))
+          "
+          exit $status
       - name: Install Foundry
         if: env.ARBITRUM_RPC_URL != ''
         uses: foundry-rs/foundry-toolchain@v1
         with:
           version: stable
-      - name: Fork read-only checks (no broadcast; FORK_EXECUTE unset = execution attempt NOT RUN)
+      - name: Fork read-only checks via Forge INTERNAL latest-block fork (NOT Anvil pinned; no broadcast)
         if: env.ARBITRUM_RPC_URL != ''
         run: |
           set +e
           forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-test.log
           status=${PIPESTATUS[0]}
+          grep -E "\[PASS|ForkObserved" fork-test.log | head -n 40 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=fork-internal::$clean"
+          done
           if [ "$status" -ne 0 ]; then
             grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-test.log | head -n 40
             grep -E "\[FAIL" fork-test.log | head -n 20 | while IFS= read -r line; do
@@ -193,3 +220,87 @@ jobs:
           fi
           exit $status
         timeout-minutes: 10
+      - name: Pin fork block (latest minus 10 via read-only RPC; endpoint never printed)
+        if: env.ARBITRUM_RPC_URL != ''
+        id: pin
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          url = os.environ["ARBITRUM_RPC_URL"]
+          req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 1}).encode(), headers={"Content-Type": "application/json"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  latest = int(json.load(r)["result"], 16)
+          except Exception as e:
+              print("::error title=pin-block-failed::" + type(e).__name__ + ": " + str(e)[:200].replace("%", "%25"))
+              raise SystemExit(1)
+          pinned = max(latest - 10, 0)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"block={pinned}\n")
+          print(f"::notice title=anvil-pinned-block::{pinned} (latest {latest} minus 10; public endpoint, may rate-limit)")
+          PY
+      - name: Anvil pinned-block fork READ-ONLY checks (LOCAL fork only, no broadcast)
+        if: env.ARBITRUM_RPC_URL != ''
+        env:
+          REAL_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+          ARBITRUM_RPC_URL: http://127.0.0.1:8545
+        run: |
+          set -u
+          anvil --fork-url "$REAL_RPC_URL" --fork-block-number "${{ steps.pin.outputs.block }}" --port 8545 --silent &
+          ANVIL_PID=$!
+          trap 'kill $ANVIL_PID 2>/dev/null || true' EXIT
+          cid=""
+          for i in $(seq 1 30); do
+            cid=$(curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' http://127.0.0.1:8545 || true)
+            case "$cid" in *a4b1*) break;; esac
+            sleep 2
+          done
+          echo "anvil eth_chainId probe: $cid"
+          set +e
+          forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-anvil.log
+          status=${PIPESTATUS[0]}
+          grep -E "\[PASS|ForkObserved" fork-anvil.log | head -n 40 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork::$clean"
+          done
+          if [ "$status" -ne 0 ]; then
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-anvil.log | head -n 40
+            grep -E "\[FAIL" fork-anvil.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=anvil-fork-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 15
+      - name: Anvil pinned-block fork EXECUTION attempt (FORK_EXECUTE=1, LOCAL fork only, no broadcast)
+        if: env.ARBITRUM_RPC_URL != ''
+        env:
+          REAL_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+          ARBITRUM_RPC_URL: http://127.0.0.1:8545
+          FORK_EXECUTE: "1"
+        run: |
+          set -u
+          anvil --fork-url "$REAL_RPC_URL" --fork-block-number "${{ steps.pin.outputs.block }}" --port 8545 --silent &
+          ANVIL_PID=$!
+          trap 'kill $ANVIL_PID 2>/dev/null || true' EXIT
+          cid=""
+          for i in $(seq 1 30); do
+            cid=$(curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' http://127.0.0.1:8545 || true)
+            case "$cid" in *a4b1*) break;; esac
+            sleep 2
+          done
+          echo "anvil eth_chainId probe: $cid"
+          set +e
+          forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-anvil-exec.log
+          status=${PIPESTATUS[0]}
+          grep -E "\[PASS|ForkObserved|ForkExecuteOutcome" fork-anvil-exec.log | head -n 40 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork-exec::$clean"
+          done
+          if [ "$status" -ne 0 ]; then
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-anvil-exec.log | head -n 40
+            grep -E "\[FAIL" fork-anvil-exec.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=anvil-fork-exec-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 15
