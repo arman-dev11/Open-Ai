@@ -194,6 +194,8 @@ jobs:
               sel = {k: d.get(k) for k in keys if k in d}
               pair = d.get('sushi_pair', {})
               sel['sushi_pair'] = {k: pair.get(k) for k in ('address', 'symbol0', 'symbol1', 'reserve0', 'reserve1') if k in pair}
+              uni = d.get('uniswap_v3', {})
+              sel['uniswap_v3'] = {k: uni.get(k) for k in ('pool_0_05pct', 'liquidity', 'quote_10000USDC_to_WETH', 'quote_1WETH_to_USDC') if k in uni}
               print('::notice title=live-smoke-observation::' + json.dumps(sel).replace('%', '%25'))
           "
           exit $status
@@ -264,7 +266,11 @@ jobs:
           set +e
           forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-test.log
           status=${PIPESTATUS[0]}
-          grep -E "\[PASS|ForkObserved" fork-test.log | head -n 40 | while IFS= read -r line; do
+          grep -E "ForkObserved|ForkExecuteOutcome" fork-test.log | tail -n 25 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=fork-internal::$clean"
+          done
+          grep -E "\[PASS" fork-test.log | while IFS= read -r line; do
             clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
             echo "::notice title=fork-internal::$clean"
           done
@@ -315,7 +321,11 @@ jobs:
           set +e
           forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-anvil.log
           status=${PIPESTATUS[0]}
-          grep -E "\[PASS|ForkObserved" fork-anvil.log | head -n 40 | while IFS= read -r line; do
+          grep -E "ForkObserved|ForkExecuteOutcome" fork-anvil.log | tail -n 25 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork::$clean"
+          done
+          grep -E "\[PASS" fork-anvil.log | while IFS= read -r line; do
             clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
             echo "::notice title=anvil-fork::$clean"
           done
@@ -346,9 +356,13 @@ jobs:
           done
           echo "anvil eth_chainId probe: $cid"
           set +e
-          forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-anvil-exec.log
+          forge test --match-contract ForkArbTest -vvvv 2>&1 | tee fork-anvil-exec.log
           status=${PIPESTATUS[0]}
-          grep -E "\[PASS|ForkObserved|ForkExecuteOutcome" fork-anvil-exec.log | head -n 40 | while IFS= read -r line; do
+          grep -E "ForkObserved|ForkExecuteOutcome" fork-anvil-exec.log | tail -n 25 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork-exec::$clean"
+          done
+          grep -E "\[PASS" fork-anvil-exec.log | while IFS= read -r line; do
             clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
             echo "::notice title=anvil-fork-exec::$clean"
           done
@@ -360,3 +374,15 @@ jobs:
           fi
           exit $status
         timeout-minutes: 15
+      - name: Upload live evidence artifacts (raw observations, snapshots, fork logs)
+        if: always() && env.ARBITRUM_RPC_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-evidence-${{ github.run_id }}
+          path: |
+            data/
+            collector.log
+            fork-test.log
+            fork-anvil.log
+            fork-anvil-exec.log
+          if-no-files-found: ignore
