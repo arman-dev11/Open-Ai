@@ -193,18 +193,22 @@ contract AtomicArbExecutor {
     ) internal returns (uint256 profit) {
         // Leg 1: asset -> mid on routerA.
         require(IERC20(asset).approve(p.routerA, amount), "approve A failed");
-        IRouterV2(p.routerA).swapExactTokensForTokens(
+        uint256[] memory amountsA = IRouterV2(p.routerA).swapExactTokensForTokens(
             amount, p.amountOutMinA, p.pathA, address(this), p.deadline
         );
+        // Verify the router's reported output (defense in depth beyond its own
+        // amountOutMin enforcement; a malformed/short array reverts here).
+        require(amountsA[p.pathA.length - 1] >= p.amountOutMinA, "leg1 output below minimum");
 
         // Leg 2: full mid balance -> asset on routerB.
         address mid = p.pathA[p.pathA.length - 1];
         uint256 midBalance = IERC20(mid).balanceOf(address(this));
         require(midBalance > 0, "no mid balance after leg 1");
         require(IERC20(mid).approve(p.routerB, midBalance), "approve B failed");
-        IRouterV2(p.routerB).swapExactTokensForTokens(
+        uint256[] memory amountsB = IRouterV2(p.routerB).swapExactTokensForTokens(
             midBalance, p.amountOutMinB, p.pathB, address(this), p.deadline
         );
+        require(amountsB[p.pathB.length - 1] >= p.amountOutMinB, "leg2 output below minimum");
 
         // Atomic profit gate: revert (no principal loss) unless clearly profitable.
         // startBalance already includes the borrowed principal, so the contract must
