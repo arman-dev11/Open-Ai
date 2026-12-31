@@ -89,7 +89,12 @@ def main(argv: list[str] | None = None) -> int:
 
     root = Path(__file__).resolve().parents[1]
     findings = 0
+    # This scanner necessarily contains secret-pattern strings (and a synthetic
+    # self-test fixture); excluding itself is not a blind spot for other files.
+    self_path = Path(__file__).resolve()
     for path in tracked_files(root):
+        if path.resolve() == self_path:
+            continue
         if path.suffix not in TEXT_SUFFIXES and path.name not in (".env.example",):
             continue
         if "node_modules" in path.parts or not path.is_file():

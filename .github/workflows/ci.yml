@@ -109,6 +109,8 @@ jobs:
           print(f"slither findings: {len(dets)}")
           for d in dets:
               print("-", d["check"], "|", d["impact"], "|", d["confidence"])
+              # Annotation API remains readable even where artifact download is not.
+              print(f"::warning title=slither-{d['check']}::{d['impact']}/{d['confidence']}")
           PY
       - name: Upload report
         if: always()
