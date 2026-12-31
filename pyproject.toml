@@ -11,7 +11,7 @@ license = { text = "MIT" }
 dependencies = []
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.5"]
+dev = ["pytest>=8", "ruff>=0.5", "hypothesis>=6", "mypy>=1.5", "pycryptodome>=3.19", "eth-abi>=5"]
 
 [project.scripts]
 arb-bot = "arb_bot.cli:main"

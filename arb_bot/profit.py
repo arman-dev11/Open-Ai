@@ -67,6 +67,10 @@ def gas_cost_in_token(
     """
     if gas_units <= 0 or gas_price_wei <= 0:
         raise ValueError("gas inputs must be positive")
+    if not (0 <= token_decimals <= 255):
+        # Mirrors ERC-20 decimals():uint8 range. Negative values would make
+        # 10**token_decimals a float and silently corrupt exact Fraction math.
+        raise ValueError(f"token_decimals out of range [0, 255]: {token_decimals}")
     effective_gas = ceil_div(gas_units * gas_safety_bps, BPS_DENOMINATOR)
     exact = Fraction(effective_gas * gas_price_wei, 10**18) * Fraction(eth_price_in_token)
     exact_smallest = exact * (10**token_decimals)
@@ -114,6 +118,8 @@ def evaluate_cycle(
     token_in_decimals: int,
 ) -> CycleEvaluation:
     """Evaluate borrow→buy→sell→repay at a fixed size. Raises QuoteError if unquotable."""
+    if not (0 <= token_in_decimals <= 255):
+        raise ValueError(f"token_in_decimals out of range [0, 255]: {token_in_decimals}")
     if buy_pool.venue_id == sell_pool.venue_id:
         raise QuoteError("buy and sell venues must differ for a two-venue cycle")
     mid_amount, token_mid = buy_pool.quote(token_in, borrow_amount)

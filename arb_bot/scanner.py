@@ -59,7 +59,11 @@ def best_for_direction(
         if ev is not None and (best is None or ev.net_profit > best.net_profit):
             best = ev
 
-    for size in candidate_sizes(buy, token_in, max_evals):
+    try:
+        sizes = candidate_sizes(buy, token_in, max_evals)
+    except QuoteError:
+        return None  # buy pool does not contain token_in at all
+    for size in sizes:
         consider(_try_evaluate(buy, sell, token_in, size, assumptions, token_decimals))
         if evals >= max_evals:
             return best
@@ -91,9 +95,12 @@ def scan_pools(
     max_evals_per_direction: int = 200,
 ) -> list[CycleEvaluation]:
     """Best evaluation per ordered venue pair (may be unprofitable — caller filters)."""
+    # Pools that do not list token_in can never start a cycle; exclude them up
+    # front so an unsupported borrow token yields [] rather than an exception.
+    usable = [p for p in pools if token_in in (p.token_a, p.token_b)]
     results: list[CycleEvaluation] = []
-    for buy in pools:
-        for sell in pools:
+    for buy in usable:
+        for sell in usable:
             if buy.venue_id == sell.venue_id:
                 continue
             ev = best_for_direction(

@@ -84,6 +84,30 @@ def encode_flashloan_premium_total() -> bytes:
     return function_selector("FLASHLOAN_PREMIUM_TOTAL()")
 
 
+def encode_decimals() -> bytes:
+    return function_selector("decimals()")
+
+
+def encode_get_pair(token_a: str, token_b: str) -> bytes:
+    return function_selector("getPair(address,address)") + _addr_word(token_a) + _addr_word(token_b)
+
+
+def encode_token0() -> bytes:
+    return function_selector("token0()")
+
+
+def encode_token1() -> bytes:
+    return function_selector("token1()")
+
+
+def encode_liquidity() -> bytes:
+    return function_selector("liquidity()")
+
+
+def encode_balance_of(account: str) -> bytes:
+    return function_selector("balanceOf(address)") + _addr_word(account)
+
+
 # --- ABI decoding helpers ---------------------------------------------------------
 
 

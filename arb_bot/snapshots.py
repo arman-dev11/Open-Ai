@@ -78,6 +78,14 @@ class Snapshot:
             raise ValueError(f"provenance must be one of {sorted(_ALLOWED_PROVENANCE)}")
         if not self.venues:
             raise ValueError("snapshot needs at least one venue")
+        venue_ids = [v.venue_id for v in self.venues]
+        if len(set(venue_ids)) != len(venue_ids):
+            raise ValueError(f"duplicate venue_id in snapshot: {venue_ids}")
+
+    def is_stale(self, now_unix: int, max_age_seconds: int) -> bool:
+        """True if the observation is older than max_age (or from the future)."""
+        age = now_unix - self.timestamp
+        return age < 0 or age > max_age_seconds
 
     def pools(self) -> list[Pool]:
         return [v.to_pool() for v in self.venues]
