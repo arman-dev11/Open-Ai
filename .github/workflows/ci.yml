@@ -121,7 +121,15 @@ jobs:
           for d in dets:
               print("-", d["check"], "|", d["impact"], "|", d["confidence"])
               # Annotation API remains readable even where artifact download is not.
-              print(f"::warning title=slither-{d['check']}::{d['impact']}/{d['confidence']}")
+              loc = ""
+              els = d.get("elements", [])
+              if els:
+                  sm = els[0].get("source_mapping", {})
+                  fname = sm.get("filename_relative") or sm.get("filename_short") or ""
+                  lines = sm.get("lines", [])
+                  if fname and lines:
+                      loc = f"file={fname},line={lines[0]},endLine={lines[-1]},"
+              print(f"::warning {loc}title=slither-{d['check']}::{d['impact']}/{d['confidence']} :: {d.get('description', '')[:200]}")
           PY
       - name: Upload report
         if: always()
