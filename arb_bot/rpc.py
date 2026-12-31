@@ -160,12 +160,22 @@ def decode_amounts_out(data: bytes) -> list[int]:
 Transport = Callable[[dict], dict]
 
 
+USER_AGENT = "open-ai-arb/0.1 (+https://github.com/arman-dev11/Open-Ai)"
+
+
 def _urllib_transport_factory(url: str, timeout: float) -> Transport:
     def transport(payload: dict) -> dict:
+        # Explicit User-Agent: the urllib default ("Python-urllib/x") is
+        # rejected with HTTP 403 by Cloudflare-fronted public RPC endpoints
+        # (observed against arb1.arbitrum.io from CI). Identify honestly.
         request = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": USER_AGENT,
+            },
             method="POST",
         )
         with urllib.request.urlopen(request, timeout=timeout) as response:

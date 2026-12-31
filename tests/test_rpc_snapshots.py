@@ -94,6 +94,37 @@ class TestClientWithFakeTransport(unittest.TestCase):
         with self.assertRaises(RpcError):
             self._client(boom).block_number()
 
+    def test_default_transport_sends_user_agent(self):
+        # Regression (live CI): public endpoints 403 the urllib default UA.
+        import json as _json
+        from unittest.mock import patch
+
+        from arb_bot.rpc import USER_AGENT, _urllib_transport_factory
+
+        captured = {}
+
+        class _Resp:
+            def read(self):
+                return _json.dumps({"jsonrpc": "2.0", "id": 1, "result": "0x1"}).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def fake_urlopen(request, timeout=None):
+            captured["ua"] = request.get_header("User-agent")
+            captured["ct"] = request.get_header("Content-type")
+            return _Resp()
+
+        with patch("arb_bot.rpc.urllib.request.urlopen", fake_urlopen):
+            transport = _urllib_transport_factory("https://example.invalid/rpc", 5.0)
+            out = transport({"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []})
+        self.assertEqual(out["result"], "0x1")
+        self.assertEqual(captured["ua"], USER_AGENT)
+        self.assertIn("application/json", captured["ct"] or "")
+
     def test_empty_url_without_transport_rejected(self):
         with self.assertRaises(ValueError):
             JsonRpcClient("")

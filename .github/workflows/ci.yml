@@ -227,7 +227,7 @@ jobs:
           python3 - <<'PY'
           import json, os, urllib.request
           url = os.environ["ARBITRUM_RPC_URL"]
-          req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 1}).encode(), headers={"Content-Type": "application/json"})
+          req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 1}).encode(), headers={"Content-Type": "application/json", "User-Agent": "open-ai-arb/0.1 (+https://github.com/arman-dev11/Open-Ai)"})
           try:
               with urllib.request.urlopen(req, timeout=30) as r:
                   latest = int(json.load(r)["result"], 16)
