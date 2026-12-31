@@ -12,7 +12,10 @@
 - **R4 External-call surface.** Executor calls allowlisted routers and the Aave
   Pool with token approvals. A malicious/buggy allowlisted router could misuse
   approvals (bounded to amounts approved in-flight + atomic revert). Allowlist
-  changes are owner-gated but unaudited-by-design.
+  changes are owner-gated but unaudited-by-design. Mitigations beyond the atomic
+  profit gate: zero `amountOutMin` rejected on-chain, router-returned amounts
+  verified, lying-router modes covered in Foundry tests. Residual trust in
+  allowlisted routers remains (owner must vet + multisig, see R3).
 - **R5 Mock ≠ fork ≠ mainnet.** MockPool mints flash loans (no real liquidity
   limits); MockRouter uses fixed rates (no AMM curve). Passing mock tests says
   nothing about live pool behaviour, fee-on-transfer tokens, rebasing tokens, or
@@ -54,7 +57,12 @@
 - **R14 Toolchain egress gaps.** Foundry and native-solc/Slither binaries cannot
   be downloaded in this sandbox (GitHub release-assets blocked). Mitigated by CI
   execution + solc-js/ganache harness; residual risk is CI/local divergence
-  until the Foundry CI job result is inspected on the PR.
+  until the Foundry CI job result is inspected on the PR. **Live-data egress is
+  doubly blocked:** sandbox TLS to Arbitrum RPC fails, and the
+  `ARBITRUM_RPC_URL` repo secret is *not set* (CI presence-oracle proven,
+  run 53053907129); manual `live-checks` dispatch is 404 until this branch's
+  workflow exists on `main`. Until an operator sets a read-only secret, every
+  live/fork gate stays NOT RUN by construction.
 - **R15 Pinned-but-young versions.** `requirements-dev.txt` and
   `contracts/package-lock.json` pin exact versions as installed from the sandbox
   index on 2026-12-31. CI verifies them on GitHub runners; any drift there is a

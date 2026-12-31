@@ -6,7 +6,7 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
 ## Completed (verified this session, reproducible from a clean checkout)
 
 - **Baseline reproduced:** prior report's claims re-run and matched exactly
-  (52 tests → now 79; ruff/mypy/solc all as reported) before any changes.
+  (52 tests → now 84; ruff/mypy/solc all as reported) before any changes.
 - **Python engine (Phases 0–2, 5):** verified Arbitrum registry, integer AMM/profit
   math, scanner, snapshot store with provenance, risk gate — plus this session's
   fixes from adversarial probes: negative/out-of-range token decimals now rejected
@@ -22,21 +22,38 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
   (incl. 135/136/137-byte padding edges). All match. Dev deps pinned in
   `requirements-dev.txt`; differential tests skip visibly without the extras.
 - **Contract (Phase 3):** `AtomicArbExecutor.sol` compiles (solc 0.8.26).
-  Foundry mock-based suite authored (18 scenarios incl. fuzz, unauthorized,
-  spoofed initiator, reentrant router, premium abuse, slippage/deadline,
-  malformed returndata, pre-existing-balance masking, zero-output router) — **CI PASS** (PR run 53052600078; Foundry
+  Foundry mock-based suite authored (27 scenarios incl. fuzz, exact min-profit
+  boundary trio, original-counterexample regression, lying-router modes,
+  zero-amountOutMin rejection, unauthorized, spoofed initiator, reentrant
+  router, premium abuse, slippage/deadline, malformed returndata,
+  pre-existing-balance masking, zero-output router); executor now rejects
+  zero `amountOutMin` on-chain (7,962 bytes) — **CI PASS** (PR run 53053907129; Foundry
   binary download is blocked in this sandbox; exact error in TEST_EVIDENCE.md).
   Equivalent local-EVM harness (ganache/ethers/solc-js) executed here: **11/11 PASS**.
   Solhint: 0 errors (92 style warnings, documented). Slither (CI): final set = 1 Informational + 2 Low (intentional patterns) + 2 High/Medium `reentrancy-balance` triaged by design and covered by the reentrant-router Foundry test; earlier 2 Medium `unused-return` fixed in-contract (details in TEST_EVIDENCE.md).
 - **Collector (Task 4):** `scripts/collect_live.py` — one-command, resumable,
   append-only; verifies chain/code/decimals/factory/pair/premium/slot0/liquidity/
   quotes; raw observations separated from derived `live` snapshots; URLs redacted.
-  Offline-tested with fake transport (happy + blocked paths). **Real run attempted
+  Offline-tested with fake transport (happy + blocked paths). **Real runs attempted
   2026-12-31: BLOCKED** — `TLS/SSL connection has been closed (EOF)` to
   `arb1.arbitrum.io` (sandbox egress allowlist), recorded in `data/raw_observations.jsonl`.
+  Part-B re-verification added three exact blockers: sandbox env has no
+  `ARBITRUM_RPC_URL`; GitHub secret enumeration is 403 to this integration; manual
+  workflow dispatch is 404 pre-merge; and the CI `live-smoke` presence oracle
+  (run 53053907129) proves the `ARBITRUM_RPC_URL` **secret is NOT set**.
+  **0 genuine live observations; 72h clock NOT started.**
 - **CI (Task 6):** `.github/workflows/ci.yml` (python, solidity-node, foundry,
-  slither, secret-scan) + `live-checks.yml` (manual only; **fails visibly** without
+  slither, secret-scan, live-smoke) + `live-checks.yml` (manual only; **fails visibly** without
   the operator RPC secret; never reports skip-as-pass). No secrets added by us.
+  The `live-smoke` job is a presence oracle + secret-gated collector/fork steps;
+  with no secret it warns BLOCKED and skips (probe success ≠ live pass).
+- **Test-integrity review (Part A):** the three earlier CI fixes were re-audited —
+  fuzz bound replaced by an exact mock-profit precondition with boundary trio
+  (51,282,050 / 51,282,051 / 51,282,101 units) + counterexample regression;
+  `minOutB=1` confined to two gate-isolation tests, zero mins rejected on-chain,
+  lying-router modes prove executor-side amount checks; scanner exclusion proven
+  path-exact by planted-secret tests. Matrix: stdlib unittest 84 ran OK
+  (skipped=7 extras-absent), pytest/CI 84 passed. Details in TEST_EVIDENCE.md.
 - **Secrets hygiene:** `scripts/check_no_secrets.py` clean on tracked files;
   `.env` git-ignored and untracked; `.env.example` credential-free; no signing
   code anywhere (grep-verified); dependencies pinned (Python freeze + npm lockfiles

@@ -5,7 +5,7 @@
 
 Offline engineering is now complete and independently reproduced (see
 `TEST_EVIDENCE.md`). What changed this session: baseline re-verified from clean
-state, Task-2 edge/differential suites added (79 tests), Foundry mock suite
+state, Task-2 edge/differential suites added (84 tests), Foundry mock suite
 authored (CI-run; binary blocked locally), local-EVM harness executed 11/11,
 collector built and attempted (**blocked**: TLS EOF to arb1.arbitrum.io, recorded),
 CI added. What did **not** change: there are still **zero genuine live Arbitrum
@@ -16,12 +16,12 @@ Fixture profits remain synthetic and are never evidence.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
-| 1 | Profit engine correct (fees, decimals, gas, rounding) | ✅ PASS (offline) | 79 tests green in both stdlib unittest (7 visible skips) and pytest+hypothesis+pycryptodome/eth-abi differential. Known-answer vectors, seeded invariants, fuzz, plus the Task-2 edge suite (premium/gas changes, quote movement, shortfall, invalid decimals/tokens, malformed/stale/duplicate data, 2^200-scale values). Probe fixes: decimals range-checked, duplicate venues rejected, scanner filters unsupported tokens. |
+| 1 | Profit engine correct (fees, decimals, gas, rounding) | ✅ PASS (offline) | 84 tests green in both stdlib unittest (7 visible skips) and pytest+hypothesis+pycryptodome/eth-abi differential. Known-answer vectors, seeded invariants, fuzz, plus the Task-2 edge suite (premium/gas changes, quote movement, shortfall, invalid decimals/tokens, malformed/stale/duplicate data, 2^200-scale values). Probe fixes: decimals range-checked, duplicate venues rejected, scanner filters unsupported tokens. |
 | 2 | Costs conservative, never relaxed to manufacture profit | ✅ PASS | Ceil on everything paid; gas 1.5× safety; 10 bps buffer; $1 floor; live premium must be read on-chain. Thin-spread and gas-spike fixtures still correctly rejected. |
-| 3 | Profitable on LIVE Arbitrum data after all costs | ❓ UNKNOWN — no data | Collector attempted 2026-12-31: `RpcError: transport failed for eth_chainId: <urlopen error TLS/SSL connection has been closed (EOF)>`, exit 2, recorded in `data/raw_observations.jsonl`. 72h clock not started. |
+| 3 | Profitable on LIVE Arbitrum data after all costs | ❓ UNKNOWN — no data | Collector attempted 2026-12-31: `RpcError: transport failed for eth_chainId: <urlopen error TLS/SSL connection has been closed (EOF)>`, exit 2, recorded in `data/raw_observations.jsonl`. Part B: CI presence oracle (run 53053907129) proves the `ARBITRUM_RPC_URL` secret is NOT set; manual dispatch 404 pre-merge. 72h clock not started. |
 | 4 | Contract addresses verified | ⚠️ PARTIAL | Uniswap/WETH/USDC from official docs. Sushi router/factory + Aave Pool still require on-chain confirmation (collector performs `factory()` check fail-closed; fork test asserts it). Pair stable-leg (native USDC vs USDC.e) must be confirmed from `token0/token1` live. |
-| 5 | Executor contract safe | ⚠️ DRAFT, mock-tested only | Compiles (solc 0.8.26, 7,884 bytes). Local-EVM execution 11/11; Foundry mock suite (18 scenarios incl. reentrancy) **CI PASS** (run 53052600078, binary still blocked locally). Slither CI: `unused-return` Mediums fixed in-contract; `reentrancy-balance` High/Mediums triaged by design + reentrant-router test; remaining Low/Informational intentional; solhint 0 errors. **No fork execution, no audit.** |
-| 6 | Fork/paper execution evidence | ❌ NOT RUN | `ForkArb.t.sol` prepared and gated; no reachable RPC. `live-checks` workflow fails visibly without the operator secret. Mock/ganache results are not fork results. |
+| 5 | Executor contract safe | ⚠️ DRAFT, mock-tested only | Compiles (solc 0.8.26, 7,962 bytes; zero `amountOutMin` rejected on-chain). Local-EVM execution 11/11; Foundry mock suite (27 scenarios incl. boundary trio, lying-router, reentrancy) **CI PASS** (run 53053907129, binary still blocked locally). Slither CI: `unused-return` Mediums fixed; `reentrancy-balance` triaged by design + test; remaining Low/Informational intentional; solhint 0 errors. **No fork execution, no audit.** |
+| 6 | Fork/paper execution evidence | ❌ NOT RUN | `ForkArb.t.sol` prepared and gated; no reachable RPC and no secret set (CI oracle run 53053907129; fork steps skipped). `live-checks` workflow fails visibly without the operator secret. Mock/ganache results are not fork results. |
 | 7 | Keys / fund safety | ✅ BY DESIGN | No signing code (grep + secret-scan clean); read-only RPC only in collector; executor worst case is atomic revert (gas loss). No secrets added to repo/workflows. |
 | 8 | Type safety & lint | ✅ PASS | mypy clean (12 files), ruff check+format clean, secret scan clean, solhint 0 errors. |
 
