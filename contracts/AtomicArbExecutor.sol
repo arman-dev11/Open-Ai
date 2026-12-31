@@ -155,6 +155,14 @@ contract AtomicArbExecutor {
     }
 
     /// @notice Aave flash-loan callback (flashLoanSimple). Pool-only.
+    /// @dev Deliberately NOT `nonReentrant`: the lock is already held by
+    ///      `executeArbitrage` across the `flashLoanSimple` call that invokes
+    ///      this callback, so applying the modifier here would self-revert.
+    ///      Authentication is `msg.sender == pool` + `initiator == this`, and
+    ///      Slither's `reentrancy-balance` notes on `_executeSwaps` are triaged
+    ///      on that basis (see TEST_EVIDENCE.md): routers are owner-allowlisted,
+    ///      nested owner functions stay locked/`onlyOwner`, and the whole cycle
+    ///      is atomic behind the balance-delta profit gate.
     function executeOperation(
         address asset,
         uint256 amount,

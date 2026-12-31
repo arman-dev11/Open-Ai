@@ -220,6 +220,22 @@ contract AtomicArbExecutorTest {
         );
     }
 
+    function test_ReentrantRouterCannotSpoofOrNest() public {
+        // Slither `reentrancy-balance` disposition evidence: an allowlisted-but-
+        // hostile router reentering mid-swap cannot spoof the pool callback,
+        // cannot nest executeArbitrage (locked + onlyOwner), and cannot rescue.
+        // The honest swap then completes behind the atomic profit gate.
+        usdc.mint(address(executor), 777_777); // rescue bait must survive untouched
+        routerA.setMode(3);
+        routerA.setAttackTarget(address(executor));
+        _executeDefault(BORROW);
+        _assert(routerA.callbackSpoofBlocked(), "callback spoof must be blocked");
+        _assert(routerA.nestedExecuteBlocked(), "nested execute must be blocked");
+        _assert(routerA.nestedRescueBlocked(), "nested rescue must be blocked");
+        _assert(usdc.balanceOf(address(executor)) == 777_777,
+            "pre-existing balance must be untouched by reentry attempts");
+    }
+
     function test_PausedRevertsAndOwnerControl() public {
         vm.prank(ATTACKER);
         vm.expectRevert(_err("not owner"));

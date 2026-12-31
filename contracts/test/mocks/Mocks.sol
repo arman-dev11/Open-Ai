@@ -89,7 +89,9 @@ contract MockPool {
 }
 
 /// @notice Mock V2-style router. out = amountIn * rateNum / rateDen (floor).
-/// Modes: 0 ok, 1 always revert, 2 empty/malformed returndata.
+/// Modes: 0 ok, 1 always revert, 2 empty/malformed returndata,
+/// 3 reentrancy attempts (callback spoof, nested execute, nested rescue —
+/// each recorded in a public flag) followed by a normal swap.
 /// Enforces amountOutMin like a real router. Test pre-funds the router with
 /// the output token. Multi-hop paths settle only first/last legs (test paths
 /// are single-hop); the returned amounts array mirrors that simplification.
@@ -97,9 +99,33 @@ contract MockRouter {
     uint8 public mode;
     uint256 public rateNum = 1;
     uint256 public rateDen = 1;
+    address public attackTarget;
+    bool public callbackSpoofBlocked;
+    bool public nestedExecuteBlocked;
+    bool public nestedRescueBlocked;
 
     function setRate(uint256 num, uint256 den) external { rateNum = num; rateDen = den; }
     function setMode(uint8 mode_) external { mode = mode_; }
+    function setAttackTarget(address target) external { attackTarget = target; }
+
+    /// @dev Mode-3 behaviour: try to reenter the executor mid-swap. Low-level
+    /// calls so failures are recorded instead of reverting the honest swap.
+    function _attemptReentry(address asset, address mid, uint256 amountIn, address[] memory pA) internal {
+        (bool ok1, ) = attackTarget.call(abi.encodeWithSignature(
+            "executeOperation(address,uint256,uint256,address,bytes)",
+            asset, amountIn, 0, attackTarget, ""));
+        callbackSpoofBlocked = !ok1;
+        address[] memory pB = new address[](2);
+        pB[0] = mid;
+        pB[1] = asset;
+        (bool ok2, ) = attackTarget.call(abi.encodeWithSignature(
+            "executeArbitrage(address,uint256,address,address,address[],address[],uint256,uint256,uint256,uint256)",
+            asset, amountIn, address(this), address(this), pA, pB, 0, 0, 0, block.timestamp + 600));
+        nestedExecuteBlocked = !ok2;
+        (bool ok3, ) = attackTarget.call(abi.encodeWithSignature(
+            "rescueToken(address,address,uint256)", asset, address(this), 1));
+        nestedRescueBlocked = !ok3;
+    }
 
     function swapExactTokensForTokens(
         uint256 amountIn,
@@ -111,6 +137,11 @@ contract MockRouter {
         if (mode == 1) revert("MockRouter: forced failure");
         if (mode == 2) {
             assembly { return(0, 0) } // malformed: empty returndata for uint256[] decode
+        }
+        if (mode == 3 && attackTarget != address(0)) {
+            address[] memory pA = new address[](path.length);
+            for (uint256 i = 0; i < path.length; i++) pA[i] = path[i];
+            _attemptReentry(path[0], path[path.length - 1], amountIn, pA);
         }
         MockERC20 tokenIn = MockERC20(path[0]);
         MockERC20 tokenOut = MockERC20(path[path.length - 1]);
