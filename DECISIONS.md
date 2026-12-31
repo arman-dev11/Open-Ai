@@ -91,3 +91,35 @@ Recorded autonomously per the full-autonomy brief. Each entry: context → decis
   properties without the dependency.
 - **Why:** Brief requires fuzz/invariant gates; runtime must stay stdlib-only (D4).
 - **Revisit:** If hypothesis properties repeatedly find nothing, keep — cheap insurance.
+
+## D12. Differential-tested custom crypto (keep, but verify against libraries)
+- **Decision:** Keep the pure-Python Keccak/ABI codecs (stdlib-only runtime, D4) but gate
+  them with differential tests vs pycryptodome/eth-abi (dev extras, pinned). Any future
+  divergence fails CI. SHA3/SHAKE are NOT accepted as Keccak oracles (padding differs);
+  during debugging they were used only to isolate the permutation, final proof is
+  differential vs true Keccak-256 + published vectors/selectors.
+- **Revisit:** If differential tests ever flake or the implementation needs speed, replace
+  with pycryptodome at runtime and re-pin.
+
+## D13. Foundry suite without forge-std; local EVM harness as sandbox substitute
+- **Decision:** Foundry tests use a minimal hand-written cheatcode interface (no forge-std
+  dependency). Because the Foundry binary cannot be downloaded in the authoring sandbox
+  (release-assets egress blocked, curl exit 35), `contracts/evm-tests/` (ganache+ethers+
+  solc-js, Paris opcodes) provides executable local-EVM evidence. The Foundry suite is the
+  canonical suite and runs in CI; harness results are reported as local-EVM, never as
+  Foundry or fork results.
+- **Revisit:** Retire/keep harness based on CI reliability; never let the two diverge in
+  scenario coverage without noting it.
+
+## D14. Pragma tightened to ^0.8.26; solhint errors fail, warnings documented
+- **Decision:** `pragma solidity ^0.8.26` to match the pinned compiler everywhere
+  (foundry.toml, solc-js). Solhint recommended set: errors fail CI, warnings tolerated
+  and listed in TEST_EVIDENCE (92 style warnings at adoption).
+
+## D15. Probe-driven validation fixes (negative decimals, duplicate venues, scanner filter)
+- **Decision:** Adversarial probes found three Python-side gaps, all fixed + pinned by
+  tests: token decimals validated to [0,255] before any 10**decimals math; snapshots
+  reject duplicate venue_ids; scanner excludes pools lacking the borrow token instead
+  of raising. Principle: untrusted-ish inputs (snapshots, config) fail closed at the
+  boundary, scanners degrade to "no opportunity", never to exceptions-as-control-flow
+  in the hot path (QuoteError still guards single quotes).

@@ -1,5 +1,6 @@
 # PROGRESS.md — Arbitrum arbitrage research (full-autonomy run)
 
+> **Superseded for status by `STATUS.md`** (continuation pass, Tasks 1–7). Kept as the original session log; phase rows below are historical.
 Read this first each session. Status as of 2026-12-31 (sandbox session 1).
 
 ## Phase status

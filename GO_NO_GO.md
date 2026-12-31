@@ -1,56 +1,47 @@
-# GO / NO-GO Report — Arbitrum WETH/USDC Arbitrage (Phase 6, interim)
+# GO / NO-GO Report — Arbitrum WETH/USDC Arbitrage (updated 2026-12-31, offline-completion pass)
 
 **Verdict: NO-GO for mainnet execution with real funds.**
 **GO for continued simulation + read-only live data collection (operator-supplied RPC).**
 
-Rationale in one line: the offline engine is correct and conservative, but there is
-**zero live market evidence** in this environment — no Arbitrum RPC access was available
-in the authoring sandbox (network allowlist), so no real quote, pool reserve, gas price,
-or flash-loan premium has been observed. Simulated fixture profit is not evidence.
+Offline engineering is now complete and independently reproduced (see
+`TEST_EVIDENCE.md`). What changed this session: baseline re-verified from clean
+state, Task-2 edge/differential suites added (79 tests), Foundry mock suite
+authored (CI-run; binary blocked locally), local-EVM harness executed 11/11,
+collector built and attempted (**blocked**: TLS EOF to arb1.arbitrum.io, recorded),
+CI added. What did **not** change: there are still **zero genuine live Arbitrum
+observations**, fork tests have **NOT RUN**, and the executor is **unaudited**.
+Fixture profits remain synthetic and are never evidence.
 
 ## Gate criteria
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
-| 1 | Profit engine correct (fees, decimals, gas, rounding) | ✅ PASS (offline) | 52 tests: hand-computed known-answer vectors (CP quote 906, gas $0.063→63000), seeded invariants (300 cases), hypothesis fuzz (200 CP + 150 profit cases), profit identity on every evaluation. `python3 -m unittest discover -s tests` + `pytest` both green. |
-| 2 | Costs conservative, never relaxed to manufacture profit | ✅ PASS | Ceil rounding on everything paid; gas 1.5× safety multiplier; 10 bps slippage buffer; $1 min-profit floor; flash premium from Aave default 5 bps with on-chain read required live. Fixture case 2 (0.1% spread) and case 3 (gas spike/tiny depth) correctly rejected. |
-| 3 | Profitable on LIVE Arbitrum data after all costs | ❓ UNKNOWN — no data | No live snapshots collected (sandbox cannot reach Arbitrum RPC). Fixture case 1 (+$20.72 on $4,400 borrow) is synthetic by construction (planted 1.5% spread) and proves only that the math recognises a genuine edge when present. |
-| 4 | Contract addresses verified | ⚠️ PARTIAL | Uniswap V3/V2 + WETH + USDC/USDC.e from official docs (EIP-55 validated). SushiSwap router/factory and Aave Pool flagged `verify_onchain_before_live`: Sushi router has a conflicting secondary listing; must pass `router.factory()` on-chain check (`LiveQuoteSource.verify_sushi_router`). |
-| 5 | Executor contract safe | ⚠️ DRAFT ONLY | Compiles clean (solc 0.8.26, 7,629 bytes). Design: pool-only callback, router allowlist, deadline, per-leg `amountOutMin`, delta-balance profit gate (adversarial review caught and fixed absolute-balance masking). **Never executed on a fork, never audited.** Deployment with funds without both is a no-go. |
-| 6 | Fork/paper execution evidence | ❌ NOT DONE | Blocked on operator RPC + local EVM fork tooling (Foundry/Hardhat not in sandbox). Python fixture replay is not a fork test. |
-| 7 | Keys / fund safety | ✅ BY DESIGN | No private-key code anywhere (grep-verified); read-only RPC only; executor worst case is a revert (gas loss), never mid-cycle principal loss, *if* deployed as written. |
-| 8 | Type safety & lint | ✅ PASS | mypy clean (12 files), ruff check clean, compileall clean. |
-
-## What the fixture backtest does and does not show
-
-```
-ts=1700000000 fixture  best_net=+20.719018 USDC  borrow=4399.999998  profitable=True   (planted 1.5% spread)
-ts=1700000120 fixture  best_net=-0.157925  USDC  borrow=0.106238     profitable=False  (0.1% spread < fees)
-ts=1700000240 fixture  best_net=-7.813967  USDC  borrow=12.099997    profitable=False  (5 gwei + $5k depth)
-```
-
-Shows: the scanner finds the planted direction, sizes it, and the gates kill the two
-unprofitable regimes for the right reasons (fees; gas/depth). Does **not** show: that
-such spreads exist on Arbitrum, persist after competing bots, or survive real gas/MEV.
+| 1 | Profit engine correct (fees, decimals, gas, rounding) | ✅ PASS (offline) | 79 tests green in both stdlib unittest (7 visible skips) and pytest+hypothesis+pycryptodome/eth-abi differential. Known-answer vectors, seeded invariants, fuzz, plus the Task-2 edge suite (premium/gas changes, quote movement, shortfall, invalid decimals/tokens, malformed/stale/duplicate data, 2^200-scale values). Probe fixes: decimals range-checked, duplicate venues rejected, scanner filters unsupported tokens. |
+| 2 | Costs conservative, never relaxed to manufacture profit | ✅ PASS | Ceil on everything paid; gas 1.5× safety; 10 bps buffer; $1 floor; live premium must be read on-chain. Thin-spread and gas-spike fixtures still correctly rejected. |
+| 3 | Profitable on LIVE Arbitrum data after all costs | ❓ UNKNOWN — no data | Collector attempted 2026-12-31: `RpcError: transport failed for eth_chainId: <urlopen error TLS/SSL connection has been closed (EOF)>`, exit 2, recorded in `data/raw_observations.jsonl`. 72h clock not started. |
+| 4 | Contract addresses verified | ⚠️ PARTIAL | Uniswap/WETH/USDC from official docs. Sushi router/factory + Aave Pool still require on-chain confirmation (collector performs `factory()` check fail-closed; fork test asserts it). Pair stable-leg (native USDC vs USDC.e) must be confirmed from `token0/token1` live. |
+| 5 | Executor contract safe | ⚠️ DRAFT, mock-tested only | Compiles (solc 0.8.26). Local-EVM (ganache) execution: 11/11 incl. pre-existing-balance masking revert. Foundry mock suite authored (17 scenarios + fuzz) — executing in CI, not locally (binary egress blocked). Slither in CI; solhint 0 errors locally. **No fork execution, no audit.** |
+| 6 | Fork/paper execution evidence | ❌ NOT RUN | `ForkArb.t.sol` prepared and gated; no reachable RPC. `live-checks` workflow fails visibly without the operator secret. Mock/ganache results are not fork results. |
+| 7 | Keys / fund safety | ✅ BY DESIGN | No signing code (grep + secret-scan clean); read-only RPC only in collector; executor worst case is atomic revert (gas loss). No secrets added to repo/workflows. |
+| 8 | Type safety & lint | ✅ PASS | mypy clean (12 files), ruff check+format clean, secret scan clean, solhint 0 errors. |
 
 ## Conditions to flip to GO (all required, in order)
 
-1. Operator supplies a read-only Arbitrum RPC URL (`.env`, git-ignored) — approval gate.
-2. On-chain verification recorded: Sushi `router.factory()`, Sushi WETH pair token legs
-   (native USDC vs USDC.e!), Aave `FLASHLOAN_PREMIUM_TOTAL()`, Uniswap V3 pool `slot0`.
-3. Collect ≥72h live snapshots; replay through `arb_bot.scanner.backtest_snapshots`;
-   **live** (provenance=`live`) net-positive opportunities must exist after costs with
-   realistic gas. If none: honest NO-GO stands — do not relax assumptions to flip it.
-4. Fork-test `AtomicArbExecutor` end-to-end (Foundry) incl. revert-on-unprofitable case;
-   calibrate `gas_units` from fork traces.
+1. Operator supplies a read-only Arbitrum RPC URL reachable from their machine
+   (`.env` or repo secret for the manual workflow) — approval gate.
+2. On-chain verification recorded: Sushi `router.factory()`, pair token legs
+   (native USDC vs USDC.e), Aave `FLASHLOAN_PREMIUM_TOTAL()`, UniV3 pool relationships.
+3. ≥72h of genuine `live` snapshots replayed through the backtester; conservative
+   net-positive opportunities must exist. If none: honest NO-GO stands — do not
+   relax assumptions to flip it.
+4. Fork tests actually run (pinned block recorded) incl. atomic execution attempt;
+   calibrate gas from traces; Foundry + Slither CI jobs green and reviewed.
 5. Independent security review/audit of the executor.
-6. Only then: deployment + funding decision = explicit operator approval gate.
+6. Only then: deployment/funding decision = explicit operator approval gate.
 
-## Economics reality check (why live evidence matters)
+## Economics reality check (unchanged)
 
-Break-even spread ≈ DEX fees (0.05% V3 tier … 0.3% V2) × 2 legs + flash premium 0.05%
-+ gas/size + buffer. On Arbitrum gas is genuinely cheap (~$0.05–0.20/cycle at 0.1 gwei
-× 350k units × 1.5 safety), so the binding constraint is **fee spread vs competing
-arbitrageurs**, not gas — except when size is capped by pool depth. Whether residual
-mispricing ≥ ~0.4–0.7% regularly survives to a retail-latency bot is an empirical
-question only step 3 can answer.
+Break-even spread ≈ DEX fees (0.05% V3 … 0.3% V2) × 2 legs + flash premium 0.05%
++ gas/size + buffer. Arbitrum gas is cheap; the binding constraint is fee spread
+vs competing arbitrageurs and size capped by depth. Only step 3 can answer whether
+residual mispricing ≥ ~0.4–0.7% regularly survives.

@@ -1,0 +1,64 @@
+# STATUS.md — current state (canonical; PROGRESS.md is the historical log)
+
+**Mainnet verdict: NO-GO.** Offline engineering is complete and verified; live
+evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
+
+## Completed (verified this session, reproducible from a clean checkout)
+
+- **Baseline reproduced:** prior report's claims re-run and matched exactly
+  (52 tests → now 79; ruff/mypy/solc all as reported) before any changes.
+- **Python engine (Phases 0–2, 5):** verified Arbitrum registry, integer AMM/profit
+  math, scanner, snapshot store with provenance, risk gate — plus this session's
+  fixes from adversarial probes: negative/out-of-range token decimals now rejected
+  (was a float-corruption `AttributeError`), duplicate venue IDs in a snapshot
+  rejected, scanner returns `[]` (not an exception) for unsupported borrow tokens.
+- **Edge-case suite (Task 2):** zero/negative, empty/tiny liquidity, premium changes
+  (0/5/9 bps…), gas spikes (×100 cost scaling asserted), quote movement between
+  observation and execution, slippage-buffer-killed profit, repayment shortfall,
+  invalid decimals/tokens, duplicate/malformed/stale observations, 2^200-scale
+  values. 18 new tests.
+- **Differential crypto (Task 2):** pure-Python Keccak-256 and ABI codecs diffed
+  against pycryptodome (true Keccak-256) and eth-abi over random + boundary inputs
+  (incl. 135/136/137-byte padding edges). All match. Dev deps pinned in
+  `requirements-dev.txt`; differential tests skip visibly without the extras.
+- **Contract (Phase 3):** `AtomicArbExecutor.sol` compiles (solc 0.8.26).
+  Foundry mock-based suite authored (17 scenarios incl. fuzz, unauthorized,
+  spoofed initiator, premium abuse, slippage/deadline, malformed returndata,
+  pre-existing-balance masking, zero-output router) — **runs in CI** (Foundry
+  binary download is blocked in this sandbox; exact error in TEST_EVIDENCE.md).
+  Equivalent local-EVM harness (ganache/ethers/solc-js) executed here: **11/11 PASS**.
+  Solhint: 0 errors (92 style warnings, documented). Slither runs in CI.
+- **Collector (Task 4):** `scripts/collect_live.py` — one-command, resumable,
+  append-only; verifies chain/code/decimals/factory/pair/premium/slot0/liquidity/
+  quotes; raw observations separated from derived `live` snapshots; URLs redacted.
+  Offline-tested with fake transport (happy + blocked paths). **Real run attempted
+  2026-12-31: BLOCKED** — `TLS/SSL connection has been closed (EOF)` to
+  `arb1.arbitrum.io` (sandbox egress allowlist), recorded in `data/raw_observations.jsonl`.
+- **CI (Task 6):** `.github/workflows/ci.yml` (python, solidity-node, foundry,
+  slither, secret-scan) + `live-checks.yml` (manual only; **fails visibly** without
+  the operator RPC secret; never reports skip-as-pass). No secrets added by us.
+- **Secrets hygiene:** `scripts/check_no_secrets.py` clean on tracked files;
+  `.env` git-ignored and untracked; `.env.example` credential-free; no signing
+  code anywhere (grep-verified); dependencies pinned (Python freeze + npm lockfiles
+  now committed, incl. `contracts/package.json`).
+
+## Not done / not run (explicit)
+
+- **Live observations: NONE.** 72-hour collection clock has not started.
+- **Mainnet-fork tests: NOT RUN** (no reachable RPC; Foundry binary also blocked
+  locally). `contracts/test/ForkArb.t.sol` is prepared and gated; it early-returns
+  without `ARBITRUM_RPC_URL`, which must be reported as NOT RUN wherever it appears.
+- **Foundry suite locally: NOT RUN** (binary download blocked at GitHub
+  release-assets redirect, curl exit 35). It is executed by CI — check the PR's
+  `foundry` job for the genuine result; local compile + ganache harness are the
+  local evidence meanwhile.
+- **Slither locally: NOT RUN to completion** (needs native solc/forge; solc-js
+  lacks `--combined-json`). Runs in CI via the Foundry framework.
+- **Audit: none. Deployment: none. Real funds: none.**
+
+## Minimum next external step
+
+Operator provides a **read-only Arbitrum RPC URL** reachable from their machine
+(`ARBITRUM_RPC_URL` in `.env` or as a repo secret for the manual workflow), then:
+`python3 scripts/collect_live.py --once` → verify Sushi/Aave relationships →
+start the 72h collection → run fork tests → only then revisit GO/NO-GO.

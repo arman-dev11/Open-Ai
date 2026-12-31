@@ -60,3 +60,31 @@ cp .env.example .env   # set ARBITRUM_RPC_URL to your provider's Arbitrum endpoi
   v1 cycles use native USDC on both legs (see `DECISIONS.md`).
 - Simulated profit ≠ real profit. Every assumption (gas, ETH price, fees) is explicit
   and recorded with the result.
+
+## Contract tests (offline)
+
+```bash
+cd contracts && npm ci && npm test        # solc-js compile + local EVM (ganache): 11 checks
+forge test                                # canonical Foundry suite (needs Foundry; CI runs it)
+```
+
+The Foundry mock suite (`contracts/test/`) covers success, unprofitable-revert,
+unauthorized/spoofed-callback, premium abuse, slippage/deadline, malformed
+returndata, pre-existing-balance masking, zero-output router, pause/allowlist,
+rescue, and fuzzed amounts. These are **mock** tests — not mainnet-fork tests.
+
+## Live data collection (read-only, gated)
+
+```bash
+python3 scripts/collect_live.py --once                       # one verified observation
+python3 scripts/collect_live.py --iterations 100 --interval-seconds 60   # resumable
+```
+
+Requires a reachable Arbitrum RPC (`ARBITRUM_RPC_URL` env or git-ignored `.env`).
+Raw observations and derived `live` snapshots are append-only under `data/` and
+kept separate. Fork tests (`contracts/test/ForkArb.t.sol`) need the same RPC and
+are **NOT RUN** without it. CI: `.github/workflows/ci.yml` (offline gates) plus a
+manual-only `live-checks.yml` that fails visibly when no RPC secret is configured.
+
+Docs: `STATUS.md` (current state) · `GO_NO_GO.md` (verdict) · `TEST_EVIDENCE.md`
+(commands/results) · `RISKS.md` · `PROJECT_PLAN.md` · `TOOLS.md` · `PROGRESS.md` (history).
