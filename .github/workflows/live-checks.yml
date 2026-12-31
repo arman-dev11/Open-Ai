@@ -1,0 +1,53 @@
+name: Live checks (manual, requires operator RPC secret)
+
+# Separate, clearly-labelled workflow. It does NOT run on push/PR.
+# Without the ARBITRUM_RPC_URL repository secret (which this project does not
+# add itself) the job FAILS VISIBLY with BLOCKED — it never reports a skip as a pass.
+# With the secret it performs READ-ONLY live observations and LOCAL fork
+# simulations only. Nothing is broadcast to Arbitrum; no deployment occurs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fork_execute:
+        description: "Also attempt the atomic cycle on a LOCAL fork (no broadcast)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: "LIVE read-only checks (BLOCKED without RPC secret)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require operator-supplied RPC secret
+        env:
+          ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+        run: |
+          if [ -z "$ARBITRUM_RPC_URL" ]; then
+            echo "BLOCKED: ARBITRUM_RPC_URL repository secret is not set."
+            echo "This is NOT a pass. An operator must add the secret (read-only key) and re-run."
+            exit 1
+          fi
+          echo "RPC secret present (value never printed)."
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Collect one genuine live observation (read-only)
+        env:
+          ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+        run: python3 scripts/collect_live.py --once
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Fork read-only checks (+ optional local-fork execution attempt)
+        env:
+          ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+          FORK_EXECUTE_INPUT: ${{ inputs.fork_execute }}
+        run: |
+          if [ "$FORK_EXECUTE_INPUT" = "true" ]; then export FORK_EXECUTE=1; fi
+          forge test --match-contract ForkArbTest -vvv
