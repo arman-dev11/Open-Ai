@@ -13,15 +13,14 @@ interface IERC20Meta {
 }
 
 interface IQuoterV2 {
-    // QuoterV2 implements the STRUCT-parameter form (selector 505980ab).
+    // QuoterV2 implements the STRUCT-parameter form (selector c6a5026a).
     // The V1 five-parameter form (f7729d43) reverts on QuoterV2 — observed
     // live from CI via the Python collector and fixed everywhere together.
     struct QuoteExactInputSingleParams {
         address tokenIn;
         address tokenOut;
-        uint24 fee;
-        address recipient;
         uint256 amountIn;
+        uint24 fee;
         uint160 sqrtPriceLimitX96;
     }
 
@@ -96,12 +95,12 @@ contract ForkArbTest {
         // Uniswap V3 live quotes both directions at the pinned fork block.
         uint256 usdcIn = 10_000 * 1e6;
         (uint256 wethOut, , , ) = IQuoterV2(QUOTERV2).quoteExactInputSingle(
-            IQuoterV2.QuoteExactInputSingleParams(USDC, WETH, 500, QUOTERV2, usdcIn, 0)
+            IQuoterV2.QuoteExactInputSingleParams(USDC, WETH, usdcIn, 500, 0)
         );
         emit ForkObserved("UniV3.USDC->WETH.out", wethOut);
         require(wethOut > 0, "UniV3 quote USDC->WETH zero");
         (uint256 usdcOut, , , ) = IQuoterV2(QUOTERV2).quoteExactInputSingle(
-            IQuoterV2.QuoteExactInputSingleParams(WETH, USDC, 500, QUOTERV2, wethOut, 0)
+            IQuoterV2.QuoteExactInputSingleParams(WETH, USDC, wethOut, 500, 0)
         );
         emit ForkObserved("UniV3.roundtrip.out", usdcOut);
         require(usdcOut > 0 && usdcOut < usdcIn, "UniV3 roundtrip must lose to fees/impact");
