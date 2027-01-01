@@ -190,7 +190,7 @@ jobs:
               msg = str(d.get('error', 'blocked'))[:300]
               print('::error title=live-smoke-blocked::' + msg.replace('%', '%25'))
           else:
-              keys = ['block_number', 'block_timestamp', 'timestamp', 'chain_id', 'gas_price_wei', 'l1_basefee_wei', 'l1_block_number', 'sushi_router_verified', 'aave_flashloan_premium_ppm', 'decimals']
+              keys = ['block_number', 'block_timestamp', 'block_hash', 'timestamp', 'chain_id', 'gas_price_wei', 'l1_basefee_wei', 'l1_block_number', 'l1_basefee_estimate_pinned', 'l1_basefee_estimate_latest_diag', 'arb_l1_error', 'sushi_router_verified', 'aave_flashloan_premium_ppm', 'decimals']
               sel = {k: d.get(k) for k in keys if k in d}
               pair = d.get('sushi_pair', {})
               sel['sushi_pair'] = {k: pair.get(k) for k in ('address', 'symbol0', 'symbol1', 'reserve0', 'reserve1') if k in pair}
