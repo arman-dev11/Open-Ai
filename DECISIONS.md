@@ -152,7 +152,12 @@ Recorded autonomously per the full-autonomy brief. Each entry: context → decis
   gaps). Fork provenance is decided by block-hash equality between the
   upstream header at the pin and Anvil's forked latest header, with ArbSys
   `getL1BlockNumber()` explaining renumbering; different hash = wrong block =
-  CI failure (exit 3). 72-hour sampling is periodic sampling inside a window
+  CI failure (exit 3). Captured verdict 2026-12-31 (run 53059729318):
+  `MATCH_SAME_BLOCK` at pin 538,501,934 — Anvil JSON-RPC pins correctly;
+  its EVM `block.number` is L1-scale (26,753,731) with exact timestamps, so
+  only block.number-based logic is Anvil-unvalidated. Pinned ArbSys calls
+  revert on the public endpoint (recorded degraded, never substituted).
+  72-hour sampling is periodic sampling inside a window
   whose clock starts at the first valid scheduled observation; the prepared
   workflow schedules only from the default branch (merge = separate gate,
   not deployment approval).

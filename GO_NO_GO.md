@@ -19,7 +19,7 @@ remain synthetic, never evidence.
 
 | # | Criterion | Status | Evidence |
 |---|---|---|---|
-| 1 | Profit engine correct (fees, decimals, gas, rounding) | ✅ PASS (offline) | 106 tests green in both stdlib unittest (7 visible skips) and pytest+hypothesis+pycryptodome/eth-abi differential. Known-answer vectors, seeded invariants, fuzz, plus the Task-2 edge suite (premium/gas changes, quote movement, shortfall, invalid decimals/tokens, malformed/stale/duplicate data, 2^200-scale values). Probe fixes: decimals range-checked, duplicate venues rejected, scanner filters unsupported tokens. |
+| 1 | Profit engine correct (fees, decimals, gas, rounding) | ✅ PASS (offline) | 107 tests green in both stdlib unittest (7 visible skips) and pytest+hypothesis+pycryptodome/eth-abi differential. Known-answer vectors, seeded invariants, fuzz, plus the Task-2 edge suite (premium/gas changes, quote movement, shortfall, invalid decimals/tokens, malformed/stale/duplicate data, 2^200-scale values). Probe fixes: decimals range-checked, duplicate venues rejected, scanner filters unsupported tokens. |
 | 2 | Costs conservative, never relaxed to manufacture profit | ✅ PASS | Ceil on everything paid; gas 1.5× safety; 10 bps buffer; $1 floor (configurable convention, not proof of sufficiency); dynamic Aave premium input (live-read at pinned block); L1 posting fee from observed ArbSys basefee; 25% uncertainty uplift on L2+L1. Thin-spread/gas-spike fixtures still correctly rejected. |
 | 3 | Profitable on LIVE Arbitrum data after all costs | ❓ UNKNOWN — no edge demonstrated | Three genuine CI observations verify plumbing (quotes/reserves/premium/gas) but show no profitable opportunity under the complete cost stack (Sushi depth ~3 WETH); fork execution attempt reverted atomically (expected no-edge). Quote samples ≠ profit. 72h collection not started. |
 | 4 | Contract addresses verified | ✅ PASS (on-chain, 2026-12-31) | Collector + fork verified: WETH/USDC/USDC.e code+decimals (18/6/6); Sushi router factory() == 0xc35DADB6… (dispute resolved, DECISIONS D16); Sushi pair token1 = native USDC; UniV2 getAmountsOut functional on fork; Aave premium 500 ppm read live (5 bps on fork). Runtime fail-closed checks remain every cycle. |
@@ -53,9 +53,11 @@ residual mispricing ≥ ~0.4–0.7% regularly survives.
 
 - Evidence reclassified: verification/connectivity PASS; profitable execution
   NOT demonstrated; live edge NOT demonstrated.
-- Fork provenance probe (`scripts/fork_provenance.py` + CI step): upstream
-  header vs Anvil latest hash vs ArbSys L1 number; different hash fails.
-  Until green, deadline/staleness/block-number behavior is Anvil-unvalidated.
+- Fork provenance probe: EXECUTED — `MATCH_SAME_BLOCK` (pin 538,501,934,
+  hash equality upstream/Anvil). Anvil's EVM `block.number` is L1-scale on
+  Arbitrum forks while timestamps are exact; only block.number-based logic
+  remains Anvil-unvalidated (executor deadlines are timestamp-based).
+  Pinned ArbSys calls revert on the public endpoint (recorded degradation).
 - Complete cost stack (D17) and pinned-block collector with checkpoint +
   coverage (D18).
 - 72-hour periodic-sampling workflow prepared; it schedules only from the

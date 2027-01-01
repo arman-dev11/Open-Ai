@@ -232,10 +232,10 @@ fixture data untouched and separate. **These are quote samples, not realized pro
   `getL1BlockNumber()`/`getL1BaseFee()` at the pin. Hash equality decides:
   same hash + Anvil number == ArbSys L1 number ⇒ Anvil `evm` semantics expose
   the L1-side number (expected); different hash ⇒ wrong block (CI exit 3).
-  The captured verdict from this PR's CI run is recorded in Part E below.
-  **Until that capture is green, behavior depending on `block.number` /
-  block timestamps (deadline, staleness) is Anvil-unvalidated** — Forge
-  internal latest-block numbers are likewise emulator semantics, not L2.
+  The captured verdict (MATCH_SAME_BLOCK) is recorded in Part E below.
+  Residual unvalidated surface, stated exactly: `block.number`-dependent
+  logic only (timestamp-based deadline/staleness is validated — executor
+  deadline uses `block.timestamp`).
 - Rate limits/archive: none encountered (all steps passed; pin is latest−10 on the
   public endpoint, no archive needed). Public endpoint remains unsuitable as
   production infrastructure (user-noted; CI-only here).
@@ -269,9 +269,31 @@ approval. Periodic sampling ≠ continuous/per-block/MEV-competitive monitoring.
   incl. new `tests/test_cost_model.py`, pinned-block/stale/checkpoint/coverage
   collector tests, and provenance-verdict unit tests (same-hash wrong-number
   vs different-hash wrong-block distinction pinned).
-- Fork provenance CI capture: appended after this push (run annotations) —
-  verdict recorded in the PR/Issue update; a `MISMATCH_DIFFERENT_BLOCK`
-  (exit 3) would be a hard failure, not a footnote.
+- Fork provenance CI capture: **EXECUTED, verdict `MATCH_SAME_BLOCK`**
+  (runs 53059729318 / 53059721855 on head 247041b). Requested pin
+  538,501,934; upstream header number 538,501,934 ts 1798762017; Anvil latest
+  header number 538,501,934 (hash equality holds — the JSON-RPC layer pins
+  the exact L2 block). `arb_l1_block_number_at_pin`: **null** — ArbSys pinned
+  eth_calls revert on the public endpoint (both getters; see below), so the
+  L1 number could not be confirmed via ArbSys this run.
+- **Resolution of the block-number discrepancy:** Anvil's JSON-RPC block
+  number/header are the correct L2 pin (hash-proven), but the EVM `NUMBER`
+  opcode inside contracts on an Anvil Arbitrum fork returns an L1-scale
+  number (26,753,731 this run; 26,753,642 earlier) while `block.timestamp`
+  matches the pin era exactly (1798762017). Expected Anvil-emulation
+  semantics, NOT a wrong pin and NOT an upstream anomaly. Precise residual:
+  `block.number`-dependent logic is Anvil-unvalidated on Arbitrum forks; the
+  executor's deadline is `block.timestamp`-based (AtomicArbExecutor.sol:182)
+  and its fork behavior is therefore validated. Forge internal latest-fork
+  numbers are likewise emulator semantics.
+- Collector pinned cycle (same runs): block 538,501,895 ts 1798762007,
+  Sushi verified, premium 500 ppm — with `l1_basefee_wei`/`l1_block_number`
+  **null + `arb_l1_error` recorded**: pinned ArbSys `getL1BaseFee()` reverts
+  on the public endpoint while every other pinned read succeeds (first seen
+  run 53059307168, which blocked the cycle; fixed to recorded-degradation
+  in 247041b). L1 basefee for cost modelling must therefore come from a
+  source that serves ArbSys historically (or be treated as an explicit
+  assumption with the revert recorded) — never silently latest-substituted.
 
 ## Limitations of this evidence
 
@@ -280,6 +302,6 @@ approval. Periodic sampling ≠ continuous/per-block/MEV-competitive monitoring.
 - Python profit model cannot overflow; EVM paths were exercised only via mocks.
 - Keccak differential coverage is strong but the pure-Python implementation remains
   a liability vs a maintained library (see RISKS R13).
-- Foundry/Slither outcomes above are from PR run 53057738867 (all jobs pass on head `68eb800`, incl. secret-gated live-smoke with genuine observations, see Part B).
+- Foundry/Slither outcomes above are from PR run 53057738867 (all jobs pass on head `68eb800`, incl. secret-gated live-smoke with genuine observations, see Part B). Provenance/cost/collector evidence is from runs 53059729318/53059721855 on head `247041b` (all six jobs pass); ArbSys pinned-call reverts on the public endpoint are recorded evidence, not hidden.
   Re-check annotations after contract changes: artifact/log downloads are
   egress-blocked from the authoring sandbox, annotations are the visible channel.

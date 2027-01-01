@@ -11,7 +11,7 @@ demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
 ## Completed (verified this session, reproducible from a clean checkout)
 
 - **Baseline reproduced:** prior report's claims re-run and matched exactly
-  (52 tests → now 106; ruff/mypy/solc all as reported) before any changes.
+  (52 tests → now 107; ruff/mypy/solc all as reported) before any changes.
 - **Python engine (Phases 0–2, 5):** verified Arbitrum registry, integer AMM/profit
   math, scanner, snapshot store with provenance, risk gate — plus this session's
   fixes from adversarial probes: negative/out-of-range token decimals now rejected
@@ -55,10 +55,13 @@ demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
   (2026-12-31, CI): Forge internal latest-block read-only PASS; **Anvil pinned block
   538,498,290/538,498,635** read-only PASS; Anvil `FORK_EXECUTE=1` attempt reverted
   atomically on the no-edge guard (`succeeded: false`, gas 2,754,465) with zero
-  residue — a failure-path pass, never a success claim. Fork block-number provenance
-  (in-EVM 26,753,642 vs pin) is being resolved by hash comparison +
-  ArbSys `getL1BlockNumber()` (`scripts/fork_provenance.py`, CI step in this PR);
-  until green, deadline/staleness/block-number logic is Anvil-unvalidated.
+  residue — a failure-path pass, never a success claim. Fork provenance is
+  **resolved by capture** (run 53059729318): verdict `MATCH_SAME_BLOCK` — pin
+  538,501,934, upstream/Anvil headers equal by hash; Anvil's EVM `NUMBER`
+  opcode returns an L1-scale number (26,753,731) while `block.timestamp`
+  matches the pin era, so only `block.number`-based logic is Anvil-unvalidated
+  (executor deadlines are timestamp-based and fork-validated). Pinned ArbSys
+  calls revert on the public endpoint; L1 fields are recorded degraded.
   Details in TEST_EVIDENCE.md Part C/E.
 - **CI (Task 6):** `.github/workflows/ci.yml` (python, solidity-node, foundry,
   slither, secret-scan, live-smoke) + `live-checks.yml` (manual only; **fails visibly** without
@@ -71,8 +74,8 @@ demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
   (51,282,050 / 51,282,051 / 51,282,101 units) + counterexample regression;
   `minOutB=1` confined to two gate-isolation tests, zero mins rejected on-chain,
   lying-router modes prove executor-side amount checks; scanner exclusion proven
-  path-exact by planted-secret tests. Matrix: stdlib unittest 106 ran OK
-  (skipped=7 extras-absent), pytest/CI 106 passed. Details in TEST_EVIDENCE.md.
+  path-exact by planted-secret tests. Matrix: stdlib unittest 107 ran OK
+  (skipped=7 extras-absent), pytest/CI 107 passed. Details in TEST_EVIDENCE.md.
 - **Secrets hygiene:** `scripts/check_no_secrets.py` clean on tracked files;
   `.env` git-ignored and untracked; `.env.example` credential-free; no signing
   code anywhere (grep-verified); dependencies pinned (Python freeze + npm lockfiles
@@ -80,8 +83,8 @@ demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
 
 ## Not done / not run (explicit)
 
-- **Live observations: 3 genuine CI smoke cycles** (blocks 538,497,956 /
-  538,498,266 / 538,498,615), not a 72-hour collection — the 72h clock has not
+- **Live observations: 4 genuine CI smoke cycles** (blocks 538,497,956 /
+  538,498,266 / 538,498,615 / 538,501,895), not a 72-hour collection — the 72h clock has not
   started (it starts at the first valid *scheduled* observation).
 - **Profitable fork execution: NOT DEMONSTRATED.** Anvil read-only + no-edge
   atomic revert ran against real forked state; no successful profitable cycle

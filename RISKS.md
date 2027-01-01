@@ -91,11 +91,13 @@
 - **R19 Stale-data decisions.** Snapshot `is_stale` + risk-gate age checks exist,
   but a future live runner must actually wire `now - timestamp` checks on every
   cycle; the collector records timestamps/block numbers to make that possible.
-- **R20 Anvil block-number semantics.** In-EVM `block.number` on an Arbitrum
-  fork (26,753,642) does not equal the requested L2 pin (538,498,290);
-  deadline/staleness logic validated against emulator numbering may not match
-  L2 semantics. Mitigation: `scripts/fork_provenance.py` decides by upstream
-  vs Anvil block-hash equality (+ ArbSys L1 number); different hash fails CI.
-  Block-number/timestamp-dependent behavior stays Anvil-unvalidated until the
-  capture is green. Cross-block quote mixing (phantom spreads) is mitigated
+- **R20 Anvil block-number semantics — RESOLVED by capture (2026-12-31,
+  run 53059729318):** verdict `MATCH_SAME_BLOCK` (pin 538,501,934; upstream vs
+  Anvil header hash equality). Anvil's EVM `NUMBER` opcode returns an
+  L1-scale number (26,753,731) on Arbitrum forks while `block.timestamp` is
+  exact (1798762017). Residual: `block.number`-dependent logic is
+  Anvil-unvalidated (executor deadlines are timestamp-based ⇒ validated).
+  Related: pinned ArbSys `getL1BaseFee()`/`getL1BlockNumber()` revert on the
+  public endpoint — L1 cost inputs recorded degraded (null + error), never
+  latest-substituted. Cross-block quote mixing (phantom spreads) is mitigated
   collector-side by pinned-block reads + stale-pin raw-only rejection (D18).
