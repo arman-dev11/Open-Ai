@@ -83,6 +83,13 @@ demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
 
 ## Not done / not run (explicit)
 
+- **Sampling ACTIVE (post-merge):** PR #2 merged 2027-01-01T00:28:23Z (merge
+  commit `5f4a395`); default-branch CI PASS 6/6; manual smoke run validated
+  artifact handling (NOT clock-starting). Schedule `17 */6 * * *` live on
+  main; **first valid scheduled observation pending** — the 72h clock starts
+  there, not at merge. Frozen scheduled collector = `4c8900a`; branch-only
+  ArbGasInfo-estimate diagnostic + `report_window.py` aggregator prepared
+  (need a separate merge approval to affect scheduled runs).
 - **Live observations: 4 genuine CI smoke cycles** (blocks 538,497,956 /
   538,498,266 / 538,498,615 / 538,501,895), not a 72-hour collection — the 72h clock has not
   started (it starts at the first valid *scheduled* observation).
@@ -99,11 +106,9 @@ demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
 
 ## Minimum next external step
 
-The repo secret is already set (operator path) and CI live-smoke runs genuine
-collector + fork steps per push. Next gate is **separate and explicit**: approve
-merging this offline PR to the default branch so the prepared
-`sample-72h.yml` schedule can fire (periodic sampling in a 72-hour window;
-first valid scheduled observation starts the clock). That merge enables
-read-only sampling only — it is NOT mainnet deployment/live-trading approval,
-which stays behind the GO_NO_GO gates (72h replay, successful fork execution,
-audit).
+DONE under conditional approval: PR #2 merged (read-only sampling only;
+explicitly NOT deployment/signing/funding/live-trading approval), schedule
+active on main, 72h clock pending first valid scheduled observation. End of
+window: run aggregator over artifacts, fork-simulate any candidate fresh at
+its recorded block, and apply the decision rule (no survivor = no edge; do
+not extend/weaken). Mainnet verdict remains NO-GO behind the GO_NO_GO gates.

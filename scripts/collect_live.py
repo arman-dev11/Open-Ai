@@ -21,6 +21,16 @@ JSON-RPC and is sampled at cycle time (advisory raw field only). If the
 pinned block header is stale (> MAX_PIN_AGE_SECONDS at write time) the raw
 observation is still recorded but no derived snapshot is built.
 
+L1-fee sourcing (differential vs current nitro, 2027-01-01): ArbSys
+getL1BaseFee/getL1BlockNumber are ABSENT from the current IArbSys dispatch
+(unknown selectors revert), matching the live endpoint reverts — so ArbSys
+pinned fields are recorded degraded. The maintained replacement is
+ArbGasInfo.getL1BaseFeeEstimate (0x6c): attempted at the PIN (recorded
+field `l1_basefee_estimate_pinned`, an estimate — lagged, behind the cost
+uncertainty uplift if ever used) and at latest as a clearly labelled
+diagnostic (`l1_basefee_estimate_latest_diag`). The latest diagnostic is
+NEVER substituted into pinned-block profit calculations.
+
 Usage:
   python3 scripts/collect_live.py --once
   python3 scripts/collect_live.py --iterations 100 --interval-seconds 60
@@ -146,6 +156,23 @@ def collect_once(client: JsonRpcClient) -> dict:
         arb_l1_error = (arb_l1_error + "; " if arb_l1_error else "") + (
             f"getL1BlockNumber@{pin}: {type(exc).__name__}"[:200]
         )
+    # Maintained replacement (ArbGasInfo estimate): pinned attempt (legitimate
+    # pinned observation if the endpoint serves it) + latest DIAGNOSTIC.
+    # The diagnostic is raw-labelled only — never used in snapshot/profit.
+    l1_est_pinned = None
+    l1_est_latest_diag = None
+    try:
+        l1_est_pinned = live.arb_gasinfo_l1_basefee_estimate(pin)
+    except Exception as exc:  # noqa: BLE001 - recorded degradation, not fatal
+        arb_l1_error = (arb_l1_error + "; " if arb_l1_error else "") + (
+            f"ArbGasInfoEst@{pin}: {type(exc).__name__}"[:160]
+        )
+    try:
+        l1_est_latest_diag = live.arb_gasinfo_l1_basefee_estimate("latest")
+    except Exception as exc:  # noqa: BLE001 - diagnostic only, recorded
+        arb_l1_error = (arb_l1_error + "; " if arb_l1_error else "") + (
+            f"ArbGasInfoEstLatestDiag: {type(exc).__name__}"[:160]
+        )
 
     # Sushi pair for WETH/USDC (native). Token order comes from the pair itself.
     factory = CONTRACTS["SUSHI_V2_FACTORY"].address
@@ -184,6 +211,8 @@ def collect_once(client: JsonRpcClient) -> dict:
         "gas_price_wei": gas_price,
         "l1_basefee_wei": l1_basefee_wei,
         "l1_block_number": l1_block_number,
+        "l1_basefee_estimate_pinned": l1_est_pinned,
+        "l1_basefee_estimate_latest_diag": l1_est_latest_diag,
         "arb_l1_error": arb_l1_error,
         "code_present": code_present,
         "decimals": decimals,

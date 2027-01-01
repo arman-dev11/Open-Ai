@@ -78,6 +78,7 @@ rescue, and fuzzed amounts. These are **mock** tests — not mainnet-fork tests.
 ```bash
 python3 scripts/collect_live.py --once                       # one verified observation
 python3 scripts/collect_live.py --report                     # coverage summary (no RPC)
+python3 scripts/report_window.py --data-dir <artifact-dir>   # end-of-window coverage/opportunity report (no RPC)
 python3 scripts/collect_live.py --iterations 100 --interval-seconds 60   # resumable
 ```
 

@@ -161,3 +161,19 @@ Recorded autonomously per the full-autonomy brief. Each entry: context → decis
   whose clock starts at the first valid scheduled observation; the prepared
   workflow schedules only from the default branch (merge = separate gate,
   not deployment approval).
+
+## D19. ArbSys L1 getters are gone in current nitro; ArbGasInfo estimate is the maintained path (2027-01-01)
+- **Evidence:** OffchainLabs/nitro master `arbsys.rs` IArbSys dispatch has no
+  getL1BaseFee/getL1BlockNumber (unknown selector = burn-all-gas revert),
+  matching live endpoint reverts at pin. ArbGasInfo (0x6c)
+  `getL1BaseFeeEstimate()` reads ArbOS L1-pricing state (estimate, lags).
+- **Decision:** collector records pinned ArbGasInfo estimate (raw-only) and a
+  latest-block labelled diagnostic; NEVER substitutes latest into pinned
+  profit. Blocks with neither ArbSys nor pinned estimate are
+  cost-incomplete and their candidates cannot support GO (enforced in
+  `scripts/report_window.py`). Estimate-based L1 fees, if ever used in
+  profit, must stay behind the uncertainty uplift and be labelled.
+- **Merge discipline:** PR #2 merged under conditional approval (merge commit
+  5f4a395); scheduled collector frozen at 4c8900a. This diagnostic change is
+  branch-only until a separate merge approval; it is additive/raw-only, so
+  pinned fields stay comparable across the change.

@@ -241,6 +241,7 @@ class JsonRpcClient:
 
 
 ARB_SYS_ADDRESS = "0x0000000000000000000000000000000000000064"  # ArbSys precompile
+ARB_GASINFO_ADDRESS = "0x000000000000000000000000000000000000006c"  # ArbGasInfo precompile
 
 
 class LiveQuoteSource:
@@ -291,6 +292,17 @@ class LiveQuoteSource:
         """
         return decode_uint256_first(
             self._client.eth_call(ARB_SYS_ADDRESS, function_selector("getL1BaseFee()"), block)
+        )
+
+    def arb_gasinfo_l1_basefee_estimate(self, block: str = "latest") -> int:
+        """ArbGasInfo.getL1BaseFeeEstimate() (0xf5d6ded7): maintained replacement
+        for the removed ArbSys.getL1BaseFee (absent from current nitro IArbSys
+        dispatch — unknown selectors burn-all-gas revert). Returns the ArbOS
+        L1-price estimate in wei; an ESTIMATE (lags spikes), so cost use must
+        stay behind the uncertainty uplift and be labelled as estimate-based.
+        """
+        return decode_uint256_first(
+            self._client.eth_call(ARB_GASINFO_ADDRESS, function_selector("getL1BaseFeeEstimate()"), block)
         )
 
     def arb_l1_block_number(self, block: str = "latest") -> int:

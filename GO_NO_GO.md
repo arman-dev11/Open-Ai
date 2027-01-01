@@ -60,8 +60,11 @@ residual mispricing ≥ ~0.4–0.7% regularly survives.
   Pinned ArbSys calls revert on the public endpoint (recorded degradation).
 - Complete cost stack (D17) and pinned-block collector with checkpoint +
   coverage (D18).
-- 72-hour periodic-sampling workflow prepared; it schedules only from the
-  default branch, so starting the window needs a separate explicit approval
-  to merge this offline PR — offline merge ≠ deployment approval.
+- 72-hour periodic sampling ACTIVE on main after conditional merge approval
+  (merge commit 5f4a395, 2027-01-01T00:28:23Z; manual smoke validated, clock
+  pending first valid scheduled observation). Offline merge ≠ deployment
+  approval; verdict unchanged NO-GO. L1-fee sourcing: ArbSys getters absent
+  in current nitro (revert live); ArbGasInfo estimate diagnostic prepared
+  branch-only (D19); until observed, affected blocks are cost-incomplete.
 
 This document will be revised as gates pass.
