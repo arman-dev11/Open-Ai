@@ -93,5 +93,23 @@ upstream-vs-Anvil block hashes for fork runs. Fork tests
 are **NOT RUN** without it. CI: `.github/workflows/ci.yml` (offline gates) plus a
 manual-only `live-checks.yml` that fails visibly when no RPC secret is configured.
 
+## Modular offline architecture (no RPC required)
+
+```bash
+python3 -m arb_bot config                                            # offline diagnosis (redacted)
+python3 -m arb_bot pipeline --fixtures fixtures/snapshots.jsonl --out-dir architecture-dev-out
+python3 -m arb_bot report --data-dir architecture-dev-out            # inspect stored decisions
+python3 -m arb_bot replay --fixtures fixtures/snapshots.jsonl        # determinism check (run twice)
+python3 -m arb_bot backtest --fixtures fixtures/snapshots.jsonl      # existing profit-engine replay
+```
+
+The pipeline runs configuration → fixture observations → routes → conservative
+costs → decision state machine → fixture simulation → persisted
+`architecture-dev-*` results → report. Execution is disabled by design:
+no signing, broadcast, deployment, or wallet path exists. This is a
+research/simulation architecture, **not** a production-ready or profitable
+trading bot; mainnet remains **NO-GO**. See `docs/ARCHITECTURE.md`,
+`docs/DATA_FLOW.md`, `docs/CONFIGURATION.md`, `docs/EXTENDING.md`.
+
 Docs: `STATUS.md` (current state) · `GO_NO_GO.md` (verdict) · `TEST_EVIDENCE.md`
 (commands/results) · `RISKS.md` · `PROJECT_PLAN.md` · `TOOLS.md` · `PROGRESS.md` (history).
