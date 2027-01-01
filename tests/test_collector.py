@@ -256,6 +256,27 @@ class TestPinnedBlockAndCoverage(unittest.TestCase):
             self.assertEqual(cov["missed_intervals_gt_2x_median"], 1)
             self.assertEqual(cov["max_interval_seconds"], 1080)
 
+    def test_arbsys_revert_recorded_not_fatal(self):
+        # Public endpoint observed reverting historical ArbSys calls (run
+        # 53059307168): collector must still append snapshot, fields null.
+        def arbsys_down(payload):
+            if payload["method"] == "eth_call":
+                params = payload["params"][0]
+                if str(params.get("to", "")).lower().endswith("0064") and len(params.get("data", "")) == 10:
+                    return {
+                        "jsonrpc": "2.0",
+                        "id": payload["id"],
+                        "error": {"code": 3, "message": "execution reverted", "data": "0x"},
+                    }
+            return fake_transport(payload)
+
+        client = JsonRpcClient("", transport=arbsys_down)
+        result = collect_live.collect_once(client)
+        self.assertIsNotNone(result["snapshot"])  # cycle still derives
+        self.assertIsNone(result["raw"]["l1_basefee_wei"])
+        self.assertIsNone(result["raw"]["l1_block_number"])
+        self.assertIn("getL1BaseFee", result["raw"]["arb_l1_error"])
+
 
 if __name__ == "__main__":
     unittest.main()

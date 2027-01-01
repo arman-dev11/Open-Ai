@@ -128,8 +128,24 @@ def collect_once(client: JsonRpcClient) -> dict:
     decimals = {sym: _decimals(client, TOKENS[sym].address, pin) for sym in REGISTRY_SPOT_CHECK}
     sushi_router_verified = live.verify_sushi_router(pin)
     premium_ppm = live.aave_flashloan_premium_ppm(pin)
-    l1_basefee_wei = live.arb_l1_basefee_wei(pin)
-    l1_block_number = live.arb_l1_block_number(pin)
+    # ArbSys L1 fields are observed cost-model inputs, recorded best-effort:
+    # the public endpoint reverts historical ArbSys eth_calls (observed
+    # 2026-12-31, run 53059307168: getL1BaseFee at pin reverted while every
+    # other pinned read succeeded). A revert is recorded (fields null) —
+    # never silently replaced by a latest-block read (that would mix blocks).
+    l1_basefee_wei = None
+    l1_block_number = None
+    arb_l1_error = None
+    try:
+        l1_basefee_wei = live.arb_l1_basefee_wei(pin)
+    except Exception as exc:  # noqa: BLE001 - recorded degradation, not fatal
+        arb_l1_error = f"getL1BaseFee@{pin}: {type(exc).__name__}"[:200]
+    try:
+        l1_block_number = live.arb_l1_block_number(pin)
+    except Exception as exc:  # noqa: BLE001 - recorded degradation, not fatal
+        arb_l1_error = (arb_l1_error + "; " if arb_l1_error else "") + (
+            f"getL1BlockNumber@{pin}: {type(exc).__name__}"[:200]
+        )
 
     # Sushi pair for WETH/USDC (native). Token order comes from the pair itself.
     factory = CONTRACTS["SUSHI_V2_FACTORY"].address
@@ -168,6 +184,7 @@ def collect_once(client: JsonRpcClient) -> dict:
         "gas_price_wei": gas_price,
         "l1_basefee_wei": l1_basefee_wei,
         "l1_block_number": l1_block_number,
+        "arb_l1_error": arb_l1_error,
         "code_present": code_present,
         "decimals": decimals,
         "sushi_router_verified": sushi_router_verified,
