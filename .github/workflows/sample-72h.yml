@@ -1,0 +1,68 @@
+name: sample-72h
+
+# PREPARED, NOT ACTIVE until this file is on the default branch.
+# GitHub Actions `schedule` only fires from the default branch, so starting
+# the 72-hour sampling window requires merging the offline PR first (a
+# separate approval gate; NOT mainnet deployment approval).
+#
+# HONEST SCOPE: each run is PERIODIC SAMPLING (pinned-block observations every
+# ~150s for ~100 min), not continuous monitoring, not per-block, and not
+# MEV-competitive. The 72-hour window clock starts at the FIRST VALID
+# SCHEDULED observation, not at merge time. Secret-gated: without
+# ARBITRUM_RPC_URL every sample is recorded as blocked and the job warns.
+# Read-only eth_call/getCode/getBlockByNumber only; nothing is broadcast.
+# Raw data + coverage report are uploaded as run artifacts (72h retention);
+# no data is committed to git from automation.
+
+on:
+  schedule:
+    - cron: "17 */6 * * *" # 4 runs/day; overlapping windows aggregate a noisy 72h sample set
+  workflow_dispatch:
+    inputs:
+      iterations:
+        description: "samples per run"
+        required: false
+        default: "40"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sample-72h
+  cancel-in-progress: false
+
+jobs:
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Secret presence (boolean only)
+        env:
+          ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+        run: |
+          if [ -n "$ARBITRUM_RPC_URL" ]; then echo "::notice title=secret-present::ARBITRUM_RPC_URL is set"; else echo "::warning title=secret-missing::ARBITRUM_RPC_URL is NOT set - samples will be recorded blocked"; fi
+      - name: Periodic pinned-block sampling (read-only)
+        env:
+          ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+        run: |
+          set +e
+          ITER="${{ inputs.iterations }}"; [ -z "$ITER" ] && ITER=40
+          python3 scripts/collect_live.py --iterations "$ITER" --interval-seconds 150 --data-dir data
+          echo "collector exit=$? (blocked samples are recorded evidence, not hidden failures)"
+          python3 scripts/collect_live.py --report --data-dir data | tee coverage-report.json
+      - name: Upload sampling artifacts (raw + snapshots + checkpoint + coverage)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample72-${{ github.run_id }}
+          path: |
+            data/raw_observations.jsonl
+            data/live_snapshots.jsonl
+            data/collector_checkpoint.json
+            coverage-report.json
+          if-no-files-found: warn
+          retention-days: 72

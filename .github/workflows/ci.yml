@@ -1,0 +1,350 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests, lint, types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - name: Install pinned dev dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Unit tests (stdlib)
+        run: python -m unittest discover -s tests
+      - name: Unit + differential + fuzz tests (pytest)
+        run: python -m pytest tests -q
+      - name: Ruff lint + format check
+        run: |
+          ruff check arb_bot tests scripts
+          ruff format --check arb_bot tests scripts
+      - name: Mypy type check
+        run: mypy arb_bot --ignore-missing-imports
+      - name: Byte-compile everything
+        run: python -m compileall -q arb_bot tests scripts
+      - name: Registry validation + fixture backtest smoke
+        run: |
+          python -m arb_bot addresses > /dev/null
+          python -m arb_bot backtest --fixtures fixtures/snapshots.jsonl > /dev/null
+      - name: Secret scan self-test + tracked-file scan
+        run: |
+          python scripts/check_no_secrets.py --self-test
+          python scripts/check_no_secrets.py
+
+  solidity-node:
+    name: Solidity compile (solc-js) + local EVM tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+      - name: Install pinned contracts dependencies
+        working-directory: contracts
+        run: npm ci --ignore-scripts
+      - name: Compile executor with solc-js
+        working-directory: contracts
+        run: npm run compile
+      - name: Solhint (warnings allowed, errors fail)
+        working-directory: contracts
+        run: npm run lint:sol
+      - name: Local EVM mock tests (ganache/ethers, NOT fork tests)
+        working-directory: contracts
+        run: npm run test:evm
+        timeout-minutes: 10
+
+  foundry:
+    name: Foundry mock tests (no RPC required)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Build
+        run: forge build
+      - name: Test (mock-based; fork test skips loudly without RPC secret)
+        run: |
+          set +e
+          forge test -vvv 2>&1 | tee forge-test.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            echo "--- forge failures (also emitted as annotations) ---"
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" forge-test.log | head -n 40
+            grep -E "\[FAIL" forge-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=forge-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 10
+
+  slither:
+    name: Slither static analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Foundry (crytic-compile foundry framework)
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Install Slither
+        run: pip install slither-analyzer==0.11.6
+      - name: Run Slither on the executor
+        run: slither contracts/AtomicArbExecutor.sol --json slither-report.json || true
+      - name: Summarize findings
+        run: |
+          python - <<'PY'
+          import json, sys
+          try:
+              data = json.load(open("slither-report.json"))
+          except Exception as exc:
+              print(f"SLITHER DID NOT PRODUCE A REPORT: {exc} (job fails visibly)")
+              sys.exit(1)
+          dets = data.get("results", {}).get("detectors", [])
+          print(f"slither findings: {len(dets)}")
+          for d in dets:
+              print("-", d["check"], "|", d["impact"], "|", d["confidence"])
+              # Annotation API remains readable even where artifact download is not.
+              loc = ""
+              els = d.get("elements", [])
+              if els:
+                  sm = els[0].get("source_mapping", {})
+                  fname = sm.get("filename_relative") or sm.get("filename_short") or ""
+                  lines = sm.get("lines", [])
+                  if fname and lines:
+                      loc = f"file={fname},line={lines[0]},endLine={lines[-1]},"
+              print(f"::warning {loc}title=slither-{d['check']}::{d['impact']}/{d['confidence']} :: {d.get('description', '')[:200]}")
+          PY
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: slither-report
+          path: slither-report.json
+
+  secret-scan:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan tracked files for committed secrets
+        run: python3 scripts/check_no_secrets.py
+
+  live-smoke:
+    # Separate, clearly-labelled job. The RPC secret value is mapped into the
+    # job environment only (never printed; the collector redacts credentials).
+    # Absent secret => gated steps are SKIPPED and a warning annotation marks
+    # live/fork as BLOCKED (not run, not passed). Present secret => the real
+    # read-only collector cycle and the read-only fork checks run here; any
+    # failure fails this job visibly. The manual live-checks.yml workflow
+    # remains the fail-visibly gate (dispatchable only from the default branch).
+    name: Live read-only smoke + fork checks (secret-gated; blocked != passed)
+    runs-on: ubuntu-latest
+    env:
+      ARBITRUM_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: RPC secret presence oracle (value never printed)
+        run: |
+          if [ -n "$ARBITRUM_RPC_URL" ]; then
+            echo "::notice title=rpc-secret-present::ARBITRUM_RPC_URL secret is SET (value not printed); gated collector/fork steps below will run."
+          else
+            echo "::warning title=live-blocked-no-rpc-secret::ARBITRUM_RPC_URL secret is NOT set: live smoke and fork tests are BLOCKED (not run, not passed). Skipped steps in this job must not be read as a pass."
+          fi
+      - uses: actions/setup-python@v5
+        if: env.ARBITRUM_RPC_URL != ''
+        with:
+          python-version: "3.11"
+      - name: Read-only live smoke test (collector, one cycle; exits 2 if blocked)
+        if: env.ARBITRUM_RPC_URL != ''
+        run: |
+          set +e
+          python3 scripts/collect_live.py --once 2>&1 | tee collector.log
+          status=${PIPESTATUS[0]}
+          # Evidence channel readable via the annotations API: whitelist of
+          # public chain-data fields only — never the endpoint or credentials.
+          python3 -c "
+          import json
+          try:
+              d = json.loads(open('data/raw_observations.jsonl').readlines()[-1])
+          except Exception as e:
+              print('::error title=live-smoke-unparsed::no raw observation recorded (' + type(e).__name__ + ')')
+              raise SystemExit(0)
+          if d.get('status') == 'blocked':
+              msg = str(d.get('error', 'blocked'))[:300]
+              print('::error title=live-smoke-blocked::' + msg.replace('%', '%25'))
+          else:
+              keys = ['block_number', 'block_timestamp', 'timestamp', 'chain_id', 'gas_price_wei', 'l1_basefee_wei', 'l1_block_number', 'sushi_router_verified', 'aave_flashloan_premium_ppm', 'decimals']
+              sel = {k: d.get(k) for k in keys if k in d}
+              pair = d.get('sushi_pair', {})
+              sel['sushi_pair'] = {k: pair.get(k) for k in ('address', 'symbol0', 'symbol1', 'reserve0', 'reserve1') if k in pair}
+              uni = d.get('uniswap_v3', {})
+              sel['uniswap_v3'] = {k: uni.get(k) for k in ('pool_0_05pct', 'liquidity', 'quote_10000USDC_to_WETH', 'quote_1WETH_to_USDC') if k in uni}
+              print('::notice title=live-smoke-observation::' + json.dumps(sel).replace('%', '%25'))
+          "
+          exit $status
+      - name: Install Foundry
+        if: env.ARBITRUM_RPC_URL != ''
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - name: Fork read-only checks via Forge INTERNAL latest-block fork (NOT Anvil pinned; no broadcast)
+        if: env.ARBITRUM_RPC_URL != ''
+        run: |
+          set +e
+          forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-test.log
+          status=${PIPESTATUS[0]}
+          grep -E "ForkObserved|ForkExecuteOutcome" fork-test.log | tail -n 25 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=fork-internal::$clean"
+          done
+          grep -E "\[PASS" fork-test.log | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=fork-internal::$clean"
+          done
+          if [ "$status" -ne 0 ]; then
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-test.log | head -n 40
+            grep -E "\[FAIL" fork-test.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=fork-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 10
+      - name: Pin fork block (latest minus 10 via read-only RPC; endpoint never printed)
+        if: env.ARBITRUM_RPC_URL != ''
+        id: pin
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          url = os.environ["ARBITRUM_RPC_URL"]
+          req = urllib.request.Request(url, data=json.dumps({"jsonrpc": "2.0", "method": "eth_blockNumber", "params": [], "id": 1}).encode(), headers={"Content-Type": "application/json", "User-Agent": "open-ai-arb/0.1 (+https://github.com/arman-dev11/Open-Ai)"})
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  latest = int(json.load(r)["result"], 16)
+          except Exception as e:
+              print("::error title=pin-block-failed::" + type(e).__name__ + ": " + str(e)[:200].replace("%", "%25"))
+              raise SystemExit(1)
+          pinned = max(latest - 10, 0)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"block={pinned}\n")
+          print(f"::notice title=anvil-pinned-block::{pinned} (latest {latest} minus 10; public endpoint, may rate-limit)")
+          PY
+      - name: Fork provenance capture (upstream header vs Anvil block vs ArbSys L1)
+        if: env.ARBITRUM_RPC_URL != ''
+        run: |
+          set +e
+          python3 scripts/fork_provenance.py --pin "${{ steps.pin.outputs.block }}" 2>&1 | tee provenance.log
+          status=${PIPESTATUS[0]}
+          grep -E "^VERDICT" provenance.log | while IFS= read -r line; do
+            echo "::notice title=fork-provenance::$line"
+          done
+          grep -E '"arb_l1_block_number_at_pin"|"requested_pin"|"number":|"timestamp":' provenance.log | head -n 12 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=fork-provenance::$clean"
+          done
+          if [ "$status" -eq 3 ]; then
+            echo "::error title=fork-provenance-mismatch::Anvil latest block hash differs from upstream at pin — WRONG BLOCK provenance"
+          fi
+          exit $status
+        timeout-minutes: 10
+      - name: Anvil pinned-block fork READ-ONLY checks (LOCAL fork only, no broadcast)
+        if: env.ARBITRUM_RPC_URL != ''
+        env:
+          REAL_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+          ARBITRUM_RPC_URL: http://127.0.0.1:8545
+        run: |
+          set -u
+          anvil --fork-url "$REAL_RPC_URL" --fork-block-number "${{ steps.pin.outputs.block }}" --port 8545 --silent &
+          ANVIL_PID=$!
+          trap 'kill $ANVIL_PID 2>/dev/null || true' EXIT
+          cid=""
+          for i in $(seq 1 30); do
+            cid=$(curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' http://127.0.0.1:8545 || true)
+            case "$cid" in *a4b1*) break;; esac
+            sleep 2
+          done
+          echo "anvil eth_chainId probe: $cid"
+          set +e
+          forge test --match-contract ForkArbTest -vvv 2>&1 | tee fork-anvil.log
+          status=${PIPESTATUS[0]}
+          grep -E "ForkObserved|ForkExecuteOutcome" fork-anvil.log | tail -n 25 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork::$clean"
+          done
+          grep -E "\[PASS" fork-anvil.log | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork::$clean"
+          done
+          if [ "$status" -ne 0 ]; then
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-anvil.log | head -n 40
+            grep -E "\[FAIL" fork-anvil.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=anvil-fork-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 15
+      - name: Anvil pinned-block fork EXECUTION attempt (FORK_EXECUTE=1, LOCAL fork only, no broadcast)
+        if: env.ARBITRUM_RPC_URL != ''
+        env:
+          REAL_RPC_URL: ${{ secrets.ARBITRUM_RPC_URL }}
+          ARBITRUM_RPC_URL: http://127.0.0.1:8545
+          FORK_EXECUTE: "1"
+        run: |
+          set -u
+          anvil --fork-url "$REAL_RPC_URL" --fork-block-number "${{ steps.pin.outputs.block }}" --port 8545 --silent &
+          ANVIL_PID=$!
+          trap 'kill $ANVIL_PID 2>/dev/null || true' EXIT
+          cid=""
+          for i in $(seq 1 30); do
+            cid=$(curl -s -X POST -H 'Content-Type: application/json' --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' http://127.0.0.1:8545 || true)
+            case "$cid" in *a4b1*) break;; esac
+            sleep 2
+          done
+          echo "anvil eth_chainId probe: $cid"
+          set +e
+          forge test --match-contract ForkArbTest -vvvv 2>&1 | tee fork-anvil-exec.log
+          status=${PIPESTATUS[0]}
+          grep -E "ForkObserved|ForkExecuteOutcome" fork-anvil-exec.log | tail -n 25 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork-exec::$clean"
+          done
+          grep -E "\[PASS" fork-anvil-exec.log | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=anvil-fork-exec::$clean"
+          done
+          if [ "$status" -ne 0 ]; then
+            grep -E "\[FAIL|Suite result|Ran [0-9]+ test" fork-anvil-exec.log | head -n 40
+            grep -E "\[FAIL" fork-anvil-exec.log | head -n 20 | while IFS= read -r line; do
+              echo "::error title=anvil-fork-exec-failure::$line"
+            done
+          fi
+          exit $status
+        timeout-minutes: 15
+      - name: Upload live evidence artifacts (raw observations, snapshots, fork logs)
+        if: always() && env.ARBITRUM_RPC_URL != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-evidence-${{ github.run_id }}
+          path: |
+            data/
+            collector.log
+            fork-test.log
+            fork-anvil.log
+            fork-anvil-exec.log
+          if-no-files-found: ignore

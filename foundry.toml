@@ -1,0 +1,11 @@
+[profile.default]
+src = "contracts"
+test = "contracts/test"
+out = "out"
+cache_path = "cache"
+solc_version = "0.8.26"
+optimizer = true
+optimizer_runs = 200
+# No external RPC is required for the mock-based tests. Fork tests in
+# contracts/test/ForkArb.t.sol early-return (loudly) unless ARBITRUM_RPC_URL is set.
+# They are local-fork READS/simulations only: nothing is broadcast to mainnet.
