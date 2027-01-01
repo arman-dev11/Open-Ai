@@ -134,3 +134,25 @@ Recorded autonomously per the full-autonomy brief. Each entry: context → decis
   both Python and ForkArb — prior V1/recipient-inserted forms reverted on every pool.
 - **Revisit:** If factory() ever mismatches, collector records raw-only and refuses
   derived Sushi snapshots (existing designed path).
+
+## D17. Complete Arbitrum cost stack (this PR, 2026-12-31)
+- **Decision:** `evaluate_cycle` charges dynamic Aave premium (`premium_ppm`
+  input; collector reads it live at the pinned block) + both swap fees/impact +
+  slippage buffer + L2 gas (repayment/withdrawal included in the estimate) +
+  L1 data/posting fee (`l1_fee_in_token`: (calldata_bytes×16 + 1400) gas ×
+  observed ArbSys `getL1BaseFee()`, converted at the ETH price, ceiling) +
+  25% uncertainty uplift on (L2+L1). Total-cost-as-`gasUsed × 0.02 gwei` alone
+  is rejected (omits L1 + uncertainty). The $1 floor remains a configurable
+  convention, not evidence of sufficiency.
+
+## D18. Pinned-block collector + hash-decided fork provenance (this PR, 2026-12-31)
+- **Decision:** One pinned block per collector cycle; every dependent read at
+  that block; stale pins (>120s) keep raw data, skip derived snapshots;
+  checkpoint counters + `--report` coverage (blocked-by-error, >2×-median
+  gaps). Fork provenance is decided by block-hash equality between the
+  upstream header at the pin and Anvil's forked latest header, with ArbSys
+  `getL1BlockNumber()` explaining renumbering; different hash = wrong block =
+  CI failure (exit 3). 72-hour sampling is periodic sampling inside a window
+  whose clock starts at the first valid scheduled observation; the prepared
+  workflow schedules only from the default branch (merge = separate gate,
+  not deployment approval).

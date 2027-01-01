@@ -189,13 +189,14 @@ GitHub runner performed the live calls against the user-authorized public endpoi
    One diagnostic anomaly remains unexplained and unused: `quoteExactInput(bytes)`
    returned `invalid opcode: INVALID` — the struct path (used everywhere) works.
 
-### Genuine observations (2 collector cycles; annotations are the visible record,
+### Genuine observations (3 collector cycles; annotations are the visible record,
 full raw+snapshot uploaded as CI artifact `live-evidence-<run_id>` per run)
 
 | Run | Block | ts | gas_price_wei | chain | Sushi verified | Aave premium | Decimals |
 |---|---|---|---|---|---|---|---|
 | 53057558936 | 538,497,956 | 1798760831 | 20,000,000 | 42161 ✓ | **true** | 500 ppm | WETH 18, USDC 6, USDC.e 6 |
 | 53057738867 | 538,498,266 | 1798760930 | 20,040,000 | 42161 ✓ | **true** | 500 ppm | same |
+| 53057941599 | 538,498,615 | (artifact) | 20,012,000 | 42161 ✓ | **true** | 500 ppm | same |
 
 Sushi pair (both runs, unchanged reserves — illiquid pair, no trades in window):
 `0x57b85fef094e10b5eecdf350af688299e9553378`, token0=WETH, token1=**native USDC**,
@@ -218,19 +219,59 @@ fixture data untouched and separate. **These are quote samples, not realized pro
   "expected when no edge")`, executor residue checks passed (gas 2,754,465). The
   UniV2→Sushi roundtrip losing to fees is the expected no-edge outcome; atomicity and
   balance-delta accounting held against real chain state.
-- Anomaly noted honestly: in-EVM `block.number` emitted 26,753,642 while the pin log
-  and timestamp (1798760934) corroborate the pinned era — Anvil/upstream numbering
-  discrepancy left unresolved; pin + timestamp annotations are the provenance.
+- **Evidence classification (binding):** registry/RPC verification PASS;
+  Anvil fork connectivity/read-only PASS; atomic unprofitable-cycle
+  revert/residue PASS (failure path); **successful end-to-end profitable
+  execution against real forked state NOT YET DEMONSTRATED** (only attempt
+  above reverted no-edge); **profitable live edge NOT DEMONSTRATED**.
+  A no-edge revert must never be relabelled a successful execution.
+- Block-number provenance (in-EVM 26,753,642 vs pin 538,498,290, ts 1798760934)
+  is resolved by capture, not assertion deletion: `scripts/fork_provenance.py`
+  (CI step added in this PR) records requested pin, upstream header
+  (number/hash/parent/timestamp), Anvil chainId + latest header, and ArbSys
+  `getL1BlockNumber()`/`getL1BaseFee()` at the pin. Hash equality decides:
+  same hash + Anvil number == ArbSys L1 number ⇒ Anvil `evm` semantics expose
+  the L1-side number (expected); different hash ⇒ wrong block (CI exit 3).
+  The captured verdict from this PR's CI run is recorded in Part E below.
+  **Until that capture is green, behavior depending on `block.number` /
+  block timestamps (deadline, staleness) is Anvil-unvalidated** — Forge
+  internal latest-block numbers are likewise emulator semantics, not L2.
 - Rate limits/archive: none encountered (all steps passed; pin is latest−10 on the
   public endpoint, no archive needed). Public endpoint remains unsuitable as
   production infrastructure (user-noted; CI-only here).
 
 ### Collection (Part D) — still NOT a 72-hour collection
 
-Two one-cycle smoke observations exist. **No continuous collection has started** and
-no coverage is claimed beyond those cycles + per-push CI reruns. The collector remains
-resumable append-only (now artifact-persisted per CI run); a scheduled post-merge
-collector with honest gap tracking is still future work.
+Three one-cycle smoke observations exist. **No continuous collection has started** and
+no coverage is claimed beyond those cycles + per-push CI reruns. This PR upgrades the
+collector: one pinned block per cycle for all dependent reads (no cross-block
+mixing), block timestamp/hash + ArbSys L1 basefee/block recorded per observation,
+stale-pin (>120s) raw-only rejection, checkpoint/resume counters, and a
+`--report` coverage summary (blocked-by-error-type, gaps >2× median interval,
+span, block range). A prepared `sample-72h.yml` workflow schedules periodic
+sampling (every ~150s for ~100 min, 4 runs/day) — GitHub `schedule` only fires
+from the default branch, so the 72-hour window (clock = first valid scheduled
+observation) starts only after this offline PR is merged under a separate
+approval. Periodic sampling ≠ continuous/per-block/MEV-competitive monitoring.
+
+### Part E — this PR (cost model, pinned collector, provenance probe; offline)
+
+- Cost model completed in `arb_bot/profit.py`: dynamic `premium_ppm` input,
+  both swap fees/impact, slippage buffer, L2 gas, L1 posting fee
+  (`l1_fee_in_token`: (bytes×16+1400) gas × observed `getL1BaseFee()`,
+  ETH-priced ceiling), repayment/withdrawal inside the L2 estimate, 25%
+  uncertainty uplift on (L2+L1). Known answer: 20 gwei/$3000/6dp/1200B →
+  1,236,000 units. `gasUsed × 0.02 gwei` alone is explicitly NOT the model.
+  Probe (cheap assumptions, 200 bps/$10k): net 39,027,719 with L1 1,236,000 +
+  uncertainty 348,375 — model probe only, not live profit. $1 floor unchanged
+  as a configurable convention.
+- Offline suites: 106 unittest (skipped=7 hypothesis-stubbed), pytest 106,
+  incl. new `tests/test_cost_model.py`, pinned-block/stale/checkpoint/coverage
+  collector tests, and provenance-verdict unit tests (same-hash wrong-number
+  vs different-hash wrong-block distinction pinned).
+- Fork provenance CI capture: appended after this push (run annotations) —
+  verdict recorded in the PR/Issue update; a `MISMATCH_DIFFERENT_BLOCK`
+  (exit 3) would be a hard failure, not a footnote.
 
 ## Limitations of this evidence
 

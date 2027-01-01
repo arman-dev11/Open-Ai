@@ -47,6 +47,18 @@ def fake_transport(payload: dict) -> dict:
         return {"jsonrpc": "2.0", "id": pid, "result": "0xa4b1"}  # 42161
     if method == "eth_blockNumber":
         return {"jsonrpc": "2.0", "id": pid, "result": "0x1000"}
+    if method == "eth_getBlockByNumber":
+        return {
+            "jsonrpc": "2.0",
+            "id": pid,
+            "result": {
+                "number": "0x1000",
+                "timestamp": hex(int(__import__("time").time())),
+                "hash": "0x" + "11" * 32,
+                "parentHash": "0x" + "22" * 32,
+                "transactions": [],
+            },
+        }
     if method == "eth_gasPrice":
         return {"jsonrpc": "2.0", "id": pid, "result": "0x174876e800"}  # 100 gwei-ish hex
     if method == "eth_getCode":
@@ -62,6 +74,10 @@ def fake_transport(payload: dict) -> dict:
             result = word(dec)
         elif selector == sel("factory()") and to == CONTRACTS["SUSHI_V2_ROUTER"].address.lower():
             result = addr_word(CONTRACTS["SUSHI_V2_FACTORY"].address)
+        elif selector == sel("getL1BaseFee()"):
+            result = word(20_000_000_000)
+        elif selector == sel("getL1BlockNumber()"):
+            result = word(26_000_000)
         elif selector == sel("FLASHLOAN_PREMIUM_TOTAL()"):
             result = word(5)  # 5 bps
         elif selector == sel("getPair(address,address)"):
@@ -154,6 +170,91 @@ class TestUrlRedaction(unittest.TestCase):
         redacted = collect_live.redact_url(url)
         self.assertNotIn("FAKEKEY", redacted)
         self.assertIn("arb-mainnet.g.alchemy.com", redacted)
+
+
+class TestPinnedBlockAndCoverage(unittest.TestCase):
+    def _recording_transport(self):
+        calls = []
+
+        def transport(payload):
+            calls.append(payload)
+            return fake_transport(payload)
+
+        return transport, calls
+
+    def test_all_dependent_reads_use_pinned_block(self):
+        transport, calls = self._recording_transport()
+        client = JsonRpcClient("", transport=transport)
+        result = collect_live.collect_once(client)
+        self.assertEqual(result["raw"]["block_number"], 0x1000)
+        self.assertEqual(result["raw"]["pinned_block"], "0x1000")
+        self.assertEqual(result["raw"]["l1_basefee_wei"], 20_000_000_000)
+        self.assertEqual(result["raw"]["l1_block_number"], 26_000_000)
+        checked = 0
+        for payload in calls:
+            if payload["method"] in ("eth_call", "eth_getCode"):
+                self.assertEqual(payload["params"][1], "0x1000", payload)
+                checked += 1
+        self.assertGreater(checked, 10)  # dependent reads really happened
+
+    def test_stale_pinned_block_skips_snapshot_but_keeps_raw(self):
+        def stale_transport(payload):
+            if payload["method"] == "eth_getBlockByNumber":
+                return {
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "result": {
+                        "number": "0x1000",
+                        "timestamp": hex(int(__import__("time").time()) - 3600),
+                        "hash": "0x" + "11" * 32,
+                        "parentHash": "0x" + "22" * 32,
+                        "transactions": [],
+                    },
+                }
+            return fake_transport(payload)
+
+        client = JsonRpcClient("", transport=stale_transport)
+        result = collect_live.collect_once(client)
+        self.assertIsNone(result["snapshot"])
+        self.assertIn("stale", result["skip_reason"])
+        self.assertEqual(result["raw"]["l1_basefee_wei"], 20_000_000_000)  # raw preserved
+
+    def test_checkpoint_resumes_and_coverage_counts_gaps(self):
+        import time as _time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            ok_client = JsonRpcClient("", transport=fake_transport)
+            r1 = collect_live.run_once(ok_client, data_dir)
+            collect_live.update_checkpoint(data_dir, r1)
+
+            def boom(payload):
+                raise RuntimeError("transport down")
+
+            bad_client = JsonRpcClient("", transport=boom)
+            r2 = collect_live.run_once(bad_client, data_dir)
+            self.assertEqual(r2["status"], "blocked")
+            state = collect_live.update_checkpoint(data_dir, r2)
+            self.assertEqual(state["cycles_total"], 2)
+            self.assertEqual(state["by_status"], {"snapshot_appended": 1, "blocked": 1})
+            # Craft timestamps with one large gap for the missed-interval counter.
+            raw_path = data_dir / "raw_observations.jsonl"
+            rows = [json.loads(x) for x in raw_path.read_text().splitlines() if x.strip()]
+            base = int(_time.time())
+            for row, ts in zip(rows, [base, base + 60]):
+                row["timestamp"] = ts
+            extra = dict(rows[0])
+            extra["timestamp"] = base + 120
+            extra2 = dict(rows[0])
+            extra2["timestamp"] = base + 1200
+            rows += [extra, extra2]
+            raw_path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+            cov = collect_live.coverage_report(data_dir)
+            self.assertEqual(cov["observations_total"], 4)
+            self.assertEqual(cov["observations_blocked"], 1)
+            self.assertEqual(cov["snapshots_derived"], 1)
+            self.assertEqual(cov["missed_intervals_gt_2x_median"], 1)
+            self.assertEqual(cov["max_interval_seconds"], 1080)
 
 
 if __name__ == "__main__":

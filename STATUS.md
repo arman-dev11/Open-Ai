@@ -1,12 +1,17 @@
 # STATUS.md — current state (canonical; PROGRESS.md is the historical log)
 
-**Mainnet verdict: NO-GO.** Offline engineering is complete and verified; live
-evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
+**Mainnet verdict: NO-GO.** Offline engineering is complete and verified.
+Live evidence (2026-12-31): registry/RPC verification and Anvil fork
+connectivity/read-only checks PASSED on 3 genuine CI observations;
+**successful profitable end-to-end execution against real forked state is NOT
+YET DEMONSTRATED** (the Anvil execute attempt reverted on the no-edge guard —
+a valid failure-path test, not a success) and **no profitable live edge is
+demonstrated**. 72-hour collection has NOT started. See `GO_NO_GO.md`.
 
 ## Completed (verified this session, reproducible from a clean checkout)
 
 - **Baseline reproduced:** prior report's claims re-run and matched exactly
-  (52 tests → now 87; ruff/mypy/solc all as reported) before any changes.
+  (52 tests → now 106; ruff/mypy/solc all as reported) before any changes.
 - **Python engine (Phases 0–2, 5):** verified Arbitrum registry, integer AMM/profit
   math, scanner, snapshot store with provenance, risk gate — plus this session's
   fixes from adversarial probes: negative/out-of-range token decimals now rejected
@@ -41,12 +46,20 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
   42161, Sushi router **verified true**, Aave premium 500 ppm, decimals 18/6/6,
   native-USDC pair reserves + UniV3 quotes; full data in CI `live-evidence-*`
   artifacts). Three live bugs found+fixed along the way: urllib UA 403, fail-closed
-  router verification, QuoterV2 struct encoding (now c6a5026a). **Smoke cycles only —
-  72h collection NOT started.**
-- **Fork tests (Part C): RUN and PASS** (2026-12-31, CI): Forge internal latest-block
-  read-only PASS; **Anvil pinned block 538,498,290** read-only PASS; Anvil
-  `FORK_EXECUTE=1` local-fork attempt completed with atomic revert
-  (`succeeded: false`, expected no-edge) and zero residue. Details in TEST_EVIDENCE.md.
+  router verification, QuoterV2 struct encoding (now c6a5026a). A third genuine
+  observation followed (block 538,498,615, run 53057941599). **Smoke cycles only —
+  72h collection NOT started.** This PR adds pinned-block reads (every dependent
+  read at one block), stale-pin raw-only rejection, checkpoint/resume counters
+  and a `--report` coverage summary (blocked-by-error, >2×-median gaps, span).
+- **Fork tests (Part C): RUN; read-only PASS, profitable execution NOT DEMONSTRATED**
+  (2026-12-31, CI): Forge internal latest-block read-only PASS; **Anvil pinned block
+  538,498,290/538,498,635** read-only PASS; Anvil `FORK_EXECUTE=1` attempt reverted
+  atomically on the no-edge guard (`succeeded: false`, gas 2,754,465) with zero
+  residue — a failure-path pass, never a success claim. Fork block-number provenance
+  (in-EVM 26,753,642 vs pin) is being resolved by hash comparison +
+  ArbSys `getL1BlockNumber()` (`scripts/fork_provenance.py`, CI step in this PR);
+  until green, deadline/staleness/block-number logic is Anvil-unvalidated.
+  Details in TEST_EVIDENCE.md Part C/E.
 - **CI (Task 6):** `.github/workflows/ci.yml` (python, solidity-node, foundry,
   slither, secret-scan, live-smoke) + `live-checks.yml` (manual only; **fails visibly** without
   the operator RPC secret; never reports skip-as-pass). No secrets added by us.
@@ -58,8 +71,8 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
   (51,282,050 / 51,282,051 / 51,282,101 units) + counterexample regression;
   `minOutB=1` confined to two gate-isolation tests, zero mins rejected on-chain,
   lying-router modes prove executor-side amount checks; scanner exclusion proven
-  path-exact by planted-secret tests. Matrix: stdlib unittest 87 ran OK
-  (skipped=7 extras-absent), pytest/CI 87 passed. Details in TEST_EVIDENCE.md.
+  path-exact by planted-secret tests. Matrix: stdlib unittest 106 ran OK
+  (skipped=7 extras-absent), pytest/CI 106 passed. Details in TEST_EVIDENCE.md.
 - **Secrets hygiene:** `scripts/check_no_secrets.py` clean on tracked files;
   `.env` git-ignored and untracked; `.env.example` credential-free; no signing
   code anywhere (grep-verified); dependencies pinned (Python freeze + npm lockfiles
@@ -67,10 +80,12 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
 
 ## Not done / not run (explicit)
 
-- **Live observations: NONE.** 72-hour collection clock has not started.
-- **Mainnet-fork tests: NOT RUN** (no reachable RPC; Foundry binary also blocked
-  locally). `contracts/test/ForkArb.t.sol` is prepared and gated; it early-returns
-  without `ARBITRUM_RPC_URL`, which must be reported as NOT RUN wherever it appears.
+- **Live observations: 3 genuine CI smoke cycles** (blocks 538,497,956 /
+  538,498,266 / 538,498,615), not a 72-hour collection — the 72h clock has not
+  started (it starts at the first valid *scheduled* observation).
+- **Profitable fork execution: NOT DEMONSTRATED.** Anvil read-only + no-edge
+  atomic revert ran against real forked state; no successful profitable cycle
+  has executed anywhere. `contracts/test/ForkArb.t.sol` remains gated by env.
 - **Foundry suite locally: NOT RUN** (binary download blocked at GitHub
   release-assets redirect, curl exit 35). It is executed by CI — check the PR's
   `foundry` job for the genuine result; local compile + ganache harness are the
@@ -81,7 +96,11 @@ evidence does not exist yet and fork tests have NOT RUN. See `GO_NO_GO.md`.
 
 ## Minimum next external step
 
-Operator provides a **read-only Arbitrum RPC URL** reachable from their machine
-(`ARBITRUM_RPC_URL` in `.env` or as a repo secret for the manual workflow), then:
-`python3 scripts/collect_live.py --once` → verify Sushi/Aave relationships →
-start the 72h collection → run fork tests → only then revisit GO/NO-GO.
+The repo secret is already set (operator path) and CI live-smoke runs genuine
+collector + fork steps per push. Next gate is **separate and explicit**: approve
+merging this offline PR to the default branch so the prepared
+`sample-72h.yml` schedule can fire (periodic sampling in a 72-hour window;
+first valid scheduled observation starts the clock). That merge enables
+read-only sampling only — it is NOT mainnet deployment/live-trading approval,
+which stays behind the GO_NO_GO gates (72h replay, successful fork execution,
+audit).

@@ -9,7 +9,17 @@ Sushi reserves/gas — then appends:
 Raw observations are kept separate from derived opportunities on purpose.
 
 URL credentials are never printed or stored (host only). No transactions are ever
-sent; only eth_call/eth_getCode/eth_blockNumber/eth_gasPrice/eth_chainId.
+sent; only eth_call/eth_getCode/eth_blockNumber/eth_gasPrice/eth_chainId/
+eth_getBlockByNumber.
+
+Synchronization: one block is pinned per cycle (eth_blockNumber) and EVERY
+dependent read (code/decimals/factory/pair/reserves/slot0/liquidity/quotes/
+premium/ArbSys L1 fields) is taken at that pinned block via eth_call block
+params — sequential "latest" reads on a 0.25s-block chain would mix blocks
+and can manufacture phantom spreads. eth_gasPrice has no block parameter in
+JSON-RPC and is sampled at cycle time (advisory raw field only). If the
+pinned block header is stale (> MAX_PIN_AGE_SECONDS at write time) the raw
+observation is still recorded but no derived snapshot is built.
 
 Usage:
   python3 scripts/collect_live.py --once
@@ -21,6 +31,7 @@ Exit codes: 0 = verified + snapshot appended; 2 = blocked/failed (see printed er
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import sys
@@ -80,13 +91,16 @@ def load_rpc_url() -> str:
     return DEFAULT_RPC
 
 
-def _get_code_present(client: JsonRpcClient, address: str) -> bool:
-    result = client.call("eth_getCode", [address, "latest"])
+MAX_PIN_AGE_SECONDS = 120  # pinned-block age limit for derived snapshots
+
+
+def _get_code_present(client: JsonRpcClient, address: str, block: str = "latest") -> bool:
+    result = client.call("eth_getCode", [address, block])
     return isinstance(result, str) and result not in ("0x", "")
 
 
-def _decimals(client: JsonRpcClient, address: str) -> int:
-    return decode_uint256_first(client.eth_call(address, encode_decimals()))
+def _decimals(client: JsonRpcClient, address: str, block: str = "latest") -> int:
+    return decode_uint256_first(client.eth_call(address, encode_decimals(), block))
 
 
 def _symbol_for(address: str) -> str | None:
@@ -102,21 +116,28 @@ def collect_once(client: JsonRpcClient) -> dict:
     if chain_id != CHAIN_ID:
         raise RuntimeError(f"chainId {chain_id} != expected Arbitrum One {CHAIN_ID}")
     block = client.block_number()
-    gas_price = client.gas_price_wei()
+    pin = hex(block)  # every dependent read below uses this pinned block
+    header = client.call("eth_getBlockByNumber", [pin, False])
+    if not isinstance(header, dict) or "timestamp" not in header:
+        raise RuntimeError(f"eth_getBlockByNumber({pin}) returned no header: {header!r}")
+    block_ts = int(header["timestamp"], 16)  # type: ignore[arg-type]
+    gas_price = client.gas_price_wei()  # no block param exists; cycle-time sample (raw only)
     live = LiveQuoteSource(client)
 
-    code_present = {name: _get_code_present(client, entry.address) for name, entry in CONTRACTS.items()}
-    decimals = {sym: _decimals(client, TOKENS[sym].address) for sym in REGISTRY_SPOT_CHECK}
-    sushi_router_verified = live.verify_sushi_router()
-    premium_ppm = live.aave_flashloan_premium_ppm()
+    code_present = {name: _get_code_present(client, entry.address, pin) for name, entry in CONTRACTS.items()}
+    decimals = {sym: _decimals(client, TOKENS[sym].address, pin) for sym in REGISTRY_SPOT_CHECK}
+    sushi_router_verified = live.verify_sushi_router(pin)
+    premium_ppm = live.aave_flashloan_premium_ppm(pin)
+    l1_basefee_wei = live.arb_l1_basefee_wei(pin)
+    l1_block_number = live.arb_l1_block_number(pin)
 
     # Sushi pair for WETH/USDC (native). Token order comes from the pair itself.
     factory = CONTRACTS["SUSHI_V2_FACTORY"].address
     weth_addr, usdc_addr = TOKENS["WETH"].address, TOKENS["USDC"].address
-    pair = decode_address_first(client.eth_call(factory, encode_get_pair(weth_addr, usdc_addr)))
-    token0 = decode_address_first(client.eth_call(pair, encode_token0()))
-    token1 = decode_address_first(client.eth_call(pair, encode_token1()))
-    reserve0, reserve1, _ts = decode_get_reserves(client.eth_call(pair, encode_get_reserves()))
+    pair = decode_address_first(client.eth_call(factory, encode_get_pair(weth_addr, usdc_addr), pin))
+    token0 = decode_address_first(client.eth_call(pair, encode_token0(), pin))
+    token1 = decode_address_first(client.eth_call(pair, encode_token1(), pin))
+    reserve0, reserve1, _ts = decode_get_reserves(client.eth_call(pair, encode_get_reserves(), pin))
     sym0, sym1 = _symbol_for(token0), _symbol_for(token1)
 
     # Uniswap V3 WETH/USDC 0.05% pool via factory getPool + slot0 + liquidity.
@@ -130,18 +151,23 @@ def collect_once(client: JsonRpcClient) -> dict:
         + _addr_word(usdc_addr)
         + _u256(500)
     )
-    uni_pool = decode_address_first(client.eth_call(uni_factory, get_pool_data))
-    sqrt_price_x96, tick = decode_slot0(client.eth_call(uni_pool, encode_slot0()))
-    liquidity = decode_uint256_first(client.eth_call(uni_pool, encode_liquidity()))
-    quote_usdc_10k_weth = live.uniswap_v3_quote(usdc_addr, weth_addr, 500, 10_000 * 10**6)
-    quote_weth_1_usdc = live.uniswap_v3_quote(weth_addr, usdc_addr, 500, 10**18)
+    uni_pool = decode_address_first(client.eth_call(uni_factory, get_pool_data, pin))
+    sqrt_price_x96, tick = decode_slot0(client.eth_call(uni_pool, encode_slot0(), pin))
+    liquidity = decode_uint256_first(client.eth_call(uni_pool, encode_liquidity(), pin))
+    quote_usdc_10k_weth = live.uniswap_v3_quote(usdc_addr, weth_addr, 500, 10_000 * 10**6, pin)
+    quote_weth_1_usdc = live.uniswap_v3_quote(weth_addr, usdc_addr, 500, 10**18, pin)
 
     raw = {
         "kind": "raw_observation",
-        "timestamp": int(time.time()),
+        "timestamp": block_ts,
         "chain_id": chain_id,
         "block_number": block,
+        "block_timestamp": block_ts,
+        "block_hash": header.get("hash"),
+        "pinned_block": pin,
         "gas_price_wei": gas_price,
+        "l1_basefee_wei": l1_basefee_wei,
+        "l1_block_number": l1_block_number,
         "code_present": code_present,
         "decimals": decimals,
         "sushi_router_verified": sushi_router_verified,
@@ -167,7 +193,10 @@ def collect_once(client: JsonRpcClient) -> dict:
 
     snapshot = None
     skip_reason = None
-    if not sushi_router_verified:
+    pin_age = int(time.time()) - block_ts
+    if pin_age > MAX_PIN_AGE_SECONDS:
+        skip_reason = f"pinned block stale (age {pin_age}s > {MAX_PIN_AGE_SECONDS}s) — raw only"
+    elif not sushi_router_verified:
         skip_reason = "Sushi router factory() mismatch — refusing derived Sushi venue"
     elif sym0 is None or sym1 is None:
         skip_reason = f"Sushi pair tokens not in registry ({token0}, {token1}) — raw only"
@@ -208,6 +237,94 @@ def collect_once(client: JsonRpcClient) -> dict:
     return {"raw": raw, "snapshot": snapshot, "skip_reason": skip_reason}
 
 
+def update_checkpoint(data_dir: Path, report: dict) -> dict:
+    """Persist cumulative cycle counters; resumes across restarts (append-only raw
+    files are the ground truth, the checkpoint is a convenience summary)."""
+    path = data_dir / "collector_checkpoint.json"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    state: dict = {
+        "cycles_total": 0,
+        "by_status": {},
+        "first_timestamp": None,
+        "last_timestamp": None,
+        "last_block_number": None,
+    }
+    if path.exists():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                state.update(loaded)
+        except (OSError, ValueError):
+            pass  # corrupt checkpoint: restart counters (raw files unaffected)
+    status = str(report.get("status", "unknown"))
+    state["cycles_total"] = int(state.get("cycles_total", 0)) + 1
+    by_status = state.setdefault("by_status", {})
+    by_status[status] = int(by_status.get(status, 0)) + 1
+    now = int(time.time())
+    if state.get("first_timestamp") is None:
+        state["first_timestamp"] = now
+    state["last_timestamp"] = now
+    raw = report.get("raw") or {}
+    if isinstance(raw.get("block_number"), int):
+        state["last_block_number"] = raw["block_number"]
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    tmp.replace(path)
+    return state
+
+
+def coverage_report(data_dir: Path) -> dict:
+    """Coverage/gap statistics over append-only files (raw kept separate from derived).
+
+    Gaps: intervals between successive raw timestamps exceeding 2x the median
+    interval count as missed intervals (only meaningful with >=3 observations).
+    """
+    raw_path = data_dir / "raw_observations.jsonl"
+    snap_path = data_dir / "live_snapshots.jsonl"
+    rows: list[dict] = []
+    if raw_path.exists():
+        for line in raw_path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+    blocked = [r for r in rows if r.get("status") == "blocked"]
+    by_error: dict[str, int] = {}
+    for r in blocked:
+        key = str(r.get("error_type", "unknown"))
+        by_error[key] = by_error.get(key, 0) + 1
+    stamps = sorted(int(r["timestamp"]) for r in rows if isinstance(r.get("timestamp"), int))
+    gaps: list[int] = []
+    missed = 0
+    max_gap = 0
+    if len(stamps) >= 3:
+        diffs = [b - a for a, b in itertools.pairwise(stamps)]
+        ordered = sorted(diffs)
+        median = ordered[len(ordered) // 2]
+        gaps = [d for d in diffs if median > 0 and d > 2 * median]
+        missed = len(gaps)
+        max_gap = max(diffs)
+        _ = median
+    n_snap = len(snap_path.read_text(encoding="utf-8").splitlines()) if snap_path.exists() else 0
+    blocks = [r["block_number"] for r in rows if isinstance(r.get("block_number"), int)]
+    return {
+        "observations_total": len(rows),
+        "observations_blocked": len(blocked),
+        "observations_ok": len(rows) - len(blocked),
+        "blocked_by_error_type": by_error,
+        "snapshots_derived": n_snap,
+        "first_timestamp": stamps[0] if stamps else None,
+        "last_timestamp": stamps[-1] if stamps else None,
+        "span_seconds": (stamps[-1] - stamps[0]) if len(stamps) >= 2 else 0,
+        "missed_intervals_gt_2x_median": missed,
+        "max_interval_seconds": max_gap,
+        "first_block": blocks[0] if blocks else None,
+        "last_block": blocks[-1] if blocks else None,
+    }
+
+
 def append_raw(path: Path, raw: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a", encoding="utf-8") as fh:
@@ -244,7 +361,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--iterations", type=int, default=1)
     parser.add_argument("--interval-seconds", type=int, default=60)
     parser.add_argument("--data-dir", default="data")
+    parser.add_argument("--report", action="store_true", help="print coverage report and exit (no RPC)")
     args = parser.parse_args(argv)
+
+    if args.report:
+        print(json.dumps(coverage_report(Path(args.data_dir)), indent=2))
+        return 0
 
     url = load_rpc_url()
     print(f"collector target: {redact_url(url)} (credentials redacted)")
@@ -256,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
         report = run_once(client, data_dir)
         status = report["status"]
         print(f"[{i + 1}/{iterations}] status={status}")
+        update_checkpoint(data_dir, report)
         if status == "blocked":
             err = report["error"]
             print(f"BLOCKED: {err['error_type']}: {err['error']}")

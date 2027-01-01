@@ -77,12 +77,18 @@ rescue, and fuzzed amounts. These are **mock** tests — not mainnet-fork tests.
 
 ```bash
 python3 scripts/collect_live.py --once                       # one verified observation
+python3 scripts/collect_live.py --report                     # coverage summary (no RPC)
 python3 scripts/collect_live.py --iterations 100 --interval-seconds 60   # resumable
 ```
 
 Requires a reachable Arbitrum RPC (`ARBITRUM_RPC_URL` env or git-ignored `.env`).
 Raw observations and derived `live` snapshots are append-only under `data/` and
-kept separate. Fork tests (`contracts/test/ForkArb.t.sol`) need the same RPC and
+kept separate. All dependent reads in a cycle use one pinned block (stale pin
+⇒ raw-only); `--report` prints coverage/gaps. Successful profitable fork
+execution is **not yet demonstrated** — the Anvil attempt so far is a no-edge
+atomic revert (failure path). `scripts/fork_provenance.py` captures
+upstream-vs-Anvil block hashes for fork runs. Fork tests
+(`contracts/test/ForkArb.t.sol`) need the same RPC and
 are **NOT RUN** without it. CI: `.github/workflows/ci.yml` (offline gates) plus a
 manual-only `live-checks.yml` that fails visibly when no RPC secret is configured.
 

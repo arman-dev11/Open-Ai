@@ -71,10 +71,18 @@ class TestFuzzInvariants(unittest.TestCase):
         )
         ev = evaluate_cycle(a, b, "USDC", size_usdc, assumptions, 6)
         self.assertEqual(
-            ev.net_profit, ev.gross_out - (ev.borrow_amount + ev.flash_fee) - ev.gas_cost - ev.slippage_buffer
+            ev.net_profit,
+            ev.gross_out
+            - (ev.borrow_amount + ev.flash_fee)
+            - ev.gas_cost
+            - ev.l1_cost
+            - ev.uncertainty_cost
+            - ev.slippage_buffer,
         )
         self.assertEqual(ev.profitable, ev.net_profit > 0)
         self.assertGreaterEqual(ev.gas_cost, 0)
+        self.assertGreaterEqual(ev.l1_cost, 0)
+        self.assertGreaterEqual(ev.uncertainty_cost, 0)
         self.assertGreaterEqual(ev.flash_fee, 0)
 
 

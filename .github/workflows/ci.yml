@@ -190,7 +190,7 @@ jobs:
               msg = str(d.get('error', 'blocked'))[:300]
               print('::error title=live-smoke-blocked::' + msg.replace('%', '%25'))
           else:
-              keys = ['block_number', 'timestamp', 'chain_id', 'gas_price_wei', 'sushi_router_verified', 'aave_flashloan_premium_ppm', 'decimals']
+              keys = ['block_number', 'block_timestamp', 'timestamp', 'chain_id', 'gas_price_wei', 'l1_basefee_wei', 'l1_block_number', 'sushi_router_verified', 'aave_flashloan_premium_ppm', 'decimals']
               sel = {k: d.get(k) for k in keys if k in d}
               pair = d.get('sushi_pair', {})
               sel['sushi_pair'] = {k: pair.get(k) for k in ('address', 'symbol0', 'symbol1', 'reserve0', 'reserve1') if k in pair}
@@ -245,6 +245,24 @@ jobs:
               f.write(f"block={pinned}\n")
           print(f"::notice title=anvil-pinned-block::{pinned} (latest {latest} minus 10; public endpoint, may rate-limit)")
           PY
+      - name: Fork provenance capture (upstream header vs Anvil block vs ArbSys L1)
+        if: env.ARBITRUM_RPC_URL != ''
+        run: |
+          set +e
+          python3 scripts/fork_provenance.py --pin "${{ steps.pin.outputs.block }}" 2>&1 | tee provenance.log
+          status=${PIPESTATUS[0]}
+          grep -E "^VERDICT" provenance.log | while IFS= read -r line; do
+            echo "::notice title=fork-provenance::$line"
+          done
+          grep -E '"arb_l1_block_number_at_pin"|"requested_pin"|"number":|"timestamp":' provenance.log | head -n 12 | while IFS= read -r line; do
+            clean=$(printf '%s' "$line" | sed 's/%/%25/g' | cut -c1-300)
+            echo "::notice title=fork-provenance::$clean"
+          done
+          if [ "$status" -eq 3 ]; then
+            echo "::error title=fork-provenance-mismatch::Anvil latest block hash differs from upstream at pin — WRONG BLOCK provenance"
+          fi
+          exit $status
+        timeout-minutes: 10
       - name: Anvil pinned-block fork READ-ONLY checks (LOCAL fork only, no broadcast)
         if: env.ARBITRUM_RPC_URL != ''
         env:

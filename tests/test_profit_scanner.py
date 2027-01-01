@@ -81,7 +81,12 @@ class TestCycleEconomics(unittest.TestCase):
         ev = evaluate_cycle(a, b, "USDC", 10_000 * 10**6, cheap_assumptions(), USDC)
         self.assertEqual(
             ev.net_profit,
-            ev.gross_out - (ev.borrow_amount + ev.flash_fee) - ev.gas_cost - ev.slippage_buffer,
+            ev.gross_out
+            - (ev.borrow_amount + ev.flash_fee)
+            - ev.gas_cost
+            - ev.l1_cost
+            - ev.uncertainty_cost
+            - ev.slippage_buffer,
         )
 
     def test_min_profit_floor_gates_dust(self):
@@ -108,7 +113,12 @@ class TestCycleEconomics(unittest.TestCase):
             ev = evaluate_cycle(a, b, "USDC", size, cheap_assumptions(), USDC)
             self.assertEqual(
                 ev.net_profit,
-                ev.gross_out - (ev.borrow_amount + ev.flash_fee) - ev.gas_cost - ev.slippage_buffer,
+                ev.gross_out
+                - (ev.borrow_amount + ev.flash_fee)
+                - ev.gas_cost
+                - ev.l1_cost
+                - ev.uncertainty_cost
+                - ev.slippage_buffer,
             )
             self.assertEqual(ev.profitable, ev.net_profit > 0)
 

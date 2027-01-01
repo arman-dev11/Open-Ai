@@ -70,7 +70,10 @@
   `ARBITRUM_RPC_URL` repo secret is *not set* (CI presence-oracle proven,
   run 53053907129); manual `live-checks` dispatch is 404 until this branch's
   workflow exists on `main`. Until an operator sets a read-only secret, every
-  live/fork gate stays NOT RUN by construction.
+  live/fork gate stays NOT RUN by construction. *(Superseded 2026-12-31: the
+  secret was later set via the operator path; genuine CI observations and fork
+  steps ran — see TEST_EVIDENCE Part B/C. The 404-until-on-main note still
+  applies to manual dispatch and to `schedule`.)*
 - **R15 Pinned-but-young versions.** `requirements-dev.txt` and
   `contracts/package-lock.json` pin exact versions as installed from the sandbox
   index on 2026-12-31. CI verifies them on GitHub runners; any drift there is a
@@ -88,3 +91,11 @@
 - **R19 Stale-data decisions.** Snapshot `is_stale` + risk-gate age checks exist,
   but a future live runner must actually wire `now - timestamp` checks on every
   cycle; the collector records timestamps/block numbers to make that possible.
+- **R20 Anvil block-number semantics.** In-EVM `block.number` on an Arbitrum
+  fork (26,753,642) does not equal the requested L2 pin (538,498,290);
+  deadline/staleness logic validated against emulator numbering may not match
+  L2 semantics. Mitigation: `scripts/fork_provenance.py` decides by upstream
+  vs Anvil block-hash equality (+ ArbSys L1 number); different hash fails CI.
+  Block-number/timestamp-dependent behavior stays Anvil-unvalidated until the
+  capture is green. Cross-block quote mixing (phantom spreads) is mitigated
+  collector-side by pinned-block reads + stale-pin raw-only rejection (D18).

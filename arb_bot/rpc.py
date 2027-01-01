@@ -240,16 +240,27 @@ class JsonRpcClient:
         return bytes.fromhex(result[2:])
 
 
+ARB_SYS_ADDRESS = "0x0000000000000000000000000000000000000064"  # ArbSys precompile
+
+
 class LiveQuoteSource:
-    """Read-only live quotes. Requires an operator-supplied Arbitrum RPC URL."""
+    """Read-only live quotes. Requires an operator-supplied Arbitrum RPC URL.
+
+    Every read accepts a pinned ``block`` (hex quantity or "latest"): dependent
+    quotes/reserves/state for one observation MUST be taken at the same block —
+    "latest" across sequential calls on a 0.25s-block chain silently mixes
+    blocks and can manufacture phantom spreads (see collect_live.py).
+    """
 
     def __init__(self, client: JsonRpcClient):
         self._client = client
 
-    def sushi_amounts_out(self, amount_in: int, path_addresses: list[str]) -> list[int]:
+    def sushi_amounts_out(
+        self, amount_in: int, path_addresses: list[str], block: str = "latest"
+    ) -> list[int]:
         router = CONTRACTS["SUSHI_V2_ROUTER"].address
         data = encode_get_amounts_out(amount_in, path_addresses)
-        return decode_amounts_out(self._client.eth_call(router, data))
+        return decode_amounts_out(self._client.eth_call(router, data, block))
 
     def uniswap_v3_quote(
         self,
@@ -257,24 +268,45 @@ class LiveQuoteSource:
         token_out: str,
         fee_ppm: int,
         amount_in: int,
+        block: str = "latest",
     ) -> int:
         quoter = CONTRACTS["UNISWAP_V3_QUOTERV2"].address
         data = encode_quote_exact_input_single(token_in, token_out, fee_ppm, amount_in)
-        return decode_uint256_first(self._client.eth_call(quoter, data))
+        return decode_uint256_first(self._client.eth_call(quoter, data, block))
 
-    def aave_flashloan_premium_ppm(self) -> int:
+    def aave_flashloan_premium_ppm(self, block: str = "latest") -> int:
         """FLASHLOAN_PREMIUM_TOTAL is expressed in bps (Aave docs); ppm = bps * 100.
 
         Default 5 bps -> 500 ppm (0.05%). Read on-chain; never trust the default live.
         """
         pool = CONTRACTS["AAVE_V3_POOL"].address
-        bps = decode_uint256_first(self._client.eth_call(pool, encode_flashloan_premium_total()))
+        bps = decode_uint256_first(self._client.eth_call(pool, encode_flashloan_premium_total(), block))
         return bps * 100
 
-    def router_factory(self, router_address: str) -> str:
-        return decode_address_first(self._client.eth_call(router_address, encode_factory()))
+    def arb_l1_basefee_wei(self, block: str = "latest") -> int:
+        """ArbSys getL1BaseFee(): L1 basefee estimate ArbOS charges for posting data.
 
-    def verify_sushi_router(self) -> bool:
+        Feeds the L1-fee component of the cost model (profit.l1_fee_in_token).
+        Precompile eth_call only; fails closed (raises) if unsupported.
+        """
+        return decode_uint256_first(
+            self._client.eth_call(ARB_SYS_ADDRESS, function_selector("getL1BaseFee()"), block)
+        )
+
+    def arb_l1_block_number(self, block: str = "latest") -> int:
+        """ArbSys getL1BlockNumber(): L1 block associated with an L2 block.
+
+        Provenance diagnostic for fork block-number semantics (see
+        scripts/fork_provenance.py).
+        """
+        return decode_uint256_first(
+            self._client.eth_call(ARB_SYS_ADDRESS, function_selector("getL1BlockNumber()"), block)
+        )
+
+    def router_factory(self, router_address: str, block: str = "latest") -> str:
+        return decode_address_first(self._client.eth_call(router_address, encode_factory(), block))
+
+    def verify_sushi_router(self, block: str = "latest") -> bool:
         """DECISIONS.md D2 gate: router.factory() must equal the expected Sushi factory.
 
         Fail-closed: a reverting factory() (wrong/EOA disputed router address)
@@ -283,7 +315,7 @@ class LiveQuoteSource:
         Sushi snapshot. Never treats an unverifiable router as verified.
         """
         try:
-            actual = self.router_factory(CONTRACTS["SUSHI_V2_ROUTER"].address).lower()
+            actual = self.router_factory(CONTRACTS["SUSHI_V2_ROUTER"].address, block).lower()
         except RpcError:
             return False
         expected = CONTRACTS["SUSHI_V2_FACTORY"].address.lower()
