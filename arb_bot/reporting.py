@@ -27,6 +27,20 @@ def render_human(summary: PipelineRunSummary) -> str:
     for state in DecisionState:
         count = summary.counts_by_state.get(state.value, 0)
         lines.append(f"  {state.value:26} {count}")
+    kinds = {
+        venue.kind.value
+        for d in summary.decisions
+        if d.candidate is not None
+        for venue in (d.candidate.route.buy_venue, d.candidate.route.sell_venue)
+    }
+    if kinds:
+        lines.append("venue kinds: " + ", ".join(sorted(kinds)))
+    if "v3_spot_approx" in kinds:
+        lines.append(
+            "WARNING: v3_spot_approx venues are near-tick approximations; "
+            "quotes and sizing inherit approximation error "
+            "(exact live sizing requires on-chain QuoterV2)."
+        )
     if summary.simulation_counts:
         lines.append("simulation outcomes (fixture/anvil labelled; not realized profit):")
         for status, count in sorted(summary.simulation_counts.items()):

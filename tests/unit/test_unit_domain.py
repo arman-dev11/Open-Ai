@@ -174,5 +174,65 @@ class TestInvariants(unittest.TestCase):
             ArbRoute("USDC", "WETH", v, v)
 
 
+class TestReportingApproximation(unittest.TestCase):
+    def test_human_report_surfaces_v3_approximation(self):
+        from arb_bot.domain.models import PipelineRunSummary
+        from arb_bot.reporting import render_human
+
+        route = ArbRoute(
+            "USDC",
+            "WETH",
+            VenueRef("a", VenueKind.CONSTANT_PRODUCT, 3000),
+            VenueRef("b", VenueKind.V3_SPOT_APPROX, 500),
+        )
+        costs = CostBreakdown(
+            gross_out=105,
+            borrow_amount=100,
+            flash_fee=1,
+            gas_cost=2,
+            l1_cost=1,
+            uncertainty_cost=1,
+            slippage_buffer=0,
+            net_profit=0,
+            l1_basis=L1CostBasis.ASSUMED,
+        )
+        cand = OpportunityCandidate(
+            route, TradeSizeCandidate("USDC", 100), 50, 105, costs, _ctx(), Provenance.FIXTURE
+        )
+        dec = OpportunityDecision(cand, DecisionState.REJECTED_NO_NET_EDGE, ("x",), None, Provenance.FIXTURE)
+        summary = PipelineRunSummary("t", "d", "disabled", {"REJECTED_NO_NET_EDGE": 1}, (dec,), {}, {})
+        text = render_human(summary)
+        self.assertIn("v3_spot_approx", text)
+        self.assertIn("approximation", text.lower())
+
+    def test_human_report_no_warning_without_v3(self):
+        from arb_bot.domain.models import PipelineRunSummary
+        from arb_bot.reporting import render_human
+
+        route = ArbRoute(
+            "USDC",
+            "WETH",
+            VenueRef("a", VenueKind.CONSTANT_PRODUCT, 3000),
+            VenueRef("b", VenueKind.CONSTANT_PRODUCT, 3000),
+        )
+        costs = CostBreakdown(
+            gross_out=105,
+            borrow_amount=100,
+            flash_fee=1,
+            gas_cost=2,
+            l1_cost=1,
+            uncertainty_cost=1,
+            slippage_buffer=0,
+            net_profit=0,
+            l1_basis=L1CostBasis.ASSUMED,
+        )
+        cand = OpportunityCandidate(
+            route, TradeSizeCandidate("USDC", 100), 50, 105, costs, _ctx(), Provenance.FIXTURE
+        )
+        dec = OpportunityDecision(cand, DecisionState.REJECTED_NO_NET_EDGE, ("x",), None, Provenance.FIXTURE)
+        summary = PipelineRunSummary("t", "d", "disabled", {"REJECTED_NO_NET_EDGE": 1}, (dec,), {}, {})
+        self.assertNotIn("WARNING", render_human(summary))
+
+
 if __name__ == "__main__":
     unittest.main()
