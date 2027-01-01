@@ -295,6 +295,44 @@ approval. Periodic sampling ≠ continuous/per-block/MEV-competitive monitoring.
   source that serves ArbSys historically (or be treated as an explicit
   assumption with the revert recorded) — never silently latest-substituted.
 
+### Part F — Merge + sampling activation + ArbSys differential (2027-01-01)
+
+- **Merge (conditional approval executed):** pre-merge checks all passed —
+  base `main`, head exactly `4c8900a36cc3…`, run 53060173825 6/6 on that SHA,
+  clean tree, `contents: read` on all workflows, secret env-only/boolean
+  oracle, no `pull_request_target`, no signing/deploy paths in repo code.
+  Repo is **public** ⇒ standard runners free (~1,200 runner-min/72h at the
+  prepared cadence, no billing). Merged non-destructively:
+  merge commit `5f4a39593413…` (2027-01-01T00:28:23Z). Default-branch CI on
+  the merge commit: **PASS 6/6** (run 53062280368, incl. genuine live-smoke).
+- **Manual smoke (NOT a scheduled observation):** `sample-72h` dispatched
+  with iterations=2 (run 53062470691): success, artifact
+  `sample72-53062470691` uploaded (raw/checkpoint/coverage). This validates
+  scheduling/artifact handling only and does **not** start the 72h clock.
+- **Schedule ACTIVE on main:** cron `17 */6 * * *`, ~150s cadence, 40 samples
+  (~100 min) per run, timeout 180m, concurrency group `sample-72h`
+  (no overlap). **First valid scheduled observation: PENDING** (first cron
+  fire after activation; clock starts there). Frozen collector for scheduled
+  runs = `4c8900a`. Periodic sampling in a 72h wall-clock window — never
+  described as continuous/per-block/MEV-competitive.
+- **ArbSys differential vs current nitro (OffchainLabs/nitro master,
+  `crates/precompiles/src/arbsys.rs`):** the `IArbSys` dispatch contains NO
+  `getL1BaseFee`/`getL1BlockNumber`; unknown selectors burn-all-gas revert —
+  exactly the live-endpoint behavior observed (run 53059307168). The
+  maintained replacement is **ArbGasInfo (0x6c) `getL1BaseFeeEstimate()`**
+  (`arbgasinfo.rs`: reads ArbOS L1-pricing state; an estimate that lags
+  spikes). Branch change (post-merge, needs its own merge approval; frozen
+  scheduled collector unaffected): collector records the estimate at the pin
+  (`l1_basefee_estimate_pinned`, raw-only) and at latest as a labelled
+  diagnostic (`l1_basefee_estimate_latest_diag`, never fed to profit).
+  Until merged + observed, blocks remain cost-incomplete when both ArbSys
+  and pinned estimate are unavailable (aggregator enforces the GO block).
+- **Window aggregator prepared:** `scripts/report_window.py` (merge/dedupe
+  artifacts → coverage/gaps/blocked-by-error, cost-incomplete tally,
+  snapshot replay under stated assumptions split complete/incomplete,
+  `profitable_execution_demonstrated` always False). Tests in
+  `tests/test_report_window.py`.
+
 ## Limitations of this evidence
 
 - Mock routers use fixed rates; MockPool mints loans. No AMM curve, fee-on-transfer,

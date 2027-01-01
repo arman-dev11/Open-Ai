@@ -74,6 +74,8 @@ def fake_transport(payload: dict) -> dict:
             result = word(dec)
         elif selector == sel("factory()") and to == CONTRACTS["SUSHI_V2_ROUTER"].address.lower():
             result = addr_word(CONTRACTS["SUSHI_V2_FACTORY"].address)
+        elif selector == sel("getL1BaseFeeEstimate()"):
+            result = word(21_000_000_000)
         elif selector == sel("getL1BaseFee()"):
             result = word(20_000_000_000)
         elif selector == sel("getL1BlockNumber()"):
@@ -190,11 +192,26 @@ class TestPinnedBlockAndCoverage(unittest.TestCase):
         self.assertEqual(result["raw"]["pinned_block"], "0x1000")
         self.assertEqual(result["raw"]["l1_basefee_wei"], 20_000_000_000)
         self.assertEqual(result["raw"]["l1_block_number"], 26_000_000)
+        self.assertEqual(result["raw"]["l1_basefee_estimate_pinned"], 21_000_000_000)
+        self.assertEqual(result["raw"]["l1_basefee_estimate_latest_diag"], 21_000_000_000)
         checked = 0
+        diag_latest = 0
         for payload in calls:
             if payload["method"] in ("eth_call", "eth_getCode"):
-                self.assertEqual(payload["params"][1], "0x1000", payload)
+                params = payload["params"]
+                # The ONLY permitted non-pinned read: the labelled ArbGasInfo
+                # latest diagnostic (raw-only, never enters snapshot/profit).
+                if (
+                    payload["method"] == "eth_call"
+                    and str(params[0].get("to", "")).lower().endswith("006c")
+                    and params[0].get("data") == "0xf5d6ded7"
+                    and params[1] == "latest"
+                ):
+                    diag_latest += 1
+                    continue
+                self.assertEqual(params[1], "0x1000", payload)
                 checked += 1
+        self.assertEqual(diag_latest, 1)
         self.assertGreater(checked, 10)  # dependent reads really happened
 
     def test_stale_pinned_block_skips_snapshot_but_keeps_raw(self):
@@ -276,6 +293,8 @@ class TestPinnedBlockAndCoverage(unittest.TestCase):
         self.assertIsNone(result["raw"]["l1_basefee_wei"])
         self.assertIsNone(result["raw"]["l1_block_number"])
         self.assertIn("getL1BaseFee", result["raw"]["arb_l1_error"])
+        # ArbGasInfo pinned estimate still succeeded (different precompile):
+        self.assertEqual(result["raw"]["l1_basefee_estimate_pinned"], 21_000_000_000)
 
 
 if __name__ == "__main__":
